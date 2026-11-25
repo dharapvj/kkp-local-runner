@@ -22,12 +22,28 @@ RENDERED_DIR="${ROOT}/.rendered"
 CACHE_DIR="${ROOT}/.cache"
 
 usage() {
-  echo "Usage: $0 {up|down|status}" >&2
+  cat >&2 <<EOT
+Usage: $0 {up|down|status}
+       $0 usercluster create|join|delete <name>
+       $0 usercluster tunnels <name> start|stop|status
+EOT
   exit 1
 }
 
-[ $# -eq 1 ] || usage
-case "$1" in up | down | status) ;; *) usage ;; esac
+case "${1:-}" in
+  up | down | status) [ $# -eq 1 ] || usage ;;
+  usercluster)
+    case "${2:-}" in
+      create | join | delete) [ $# -eq 3 ] || usage ;;
+      tunnels)
+        [ $# -eq 4 ] || usage
+        case "$4" in start | stop | status) ;; *) usage ;; esac
+        ;;
+      *) usage ;;
+    esac
+    ;;
+  *) usage ;;
+esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
@@ -126,4 +142,13 @@ cmd_status() {
   kubectl --kubeconfig "$KUBECONFIG_FILE" get pods -A --no-headers 2>/dev/null | grep -vcE ' (Running|Completed) ' | sed 's/^/Pods not Running\/Completed: /' || true
 }
 
-"cmd_$1"
+cmd_usercluster_create() { echo "cmd_usercluster_create: not implemented" >&2; return 1; }
+cmd_usercluster_join() { echo "cmd_usercluster_join: not implemented" >&2; return 1; }
+cmd_usercluster_tunnels() { echo "cmd_usercluster_tunnels: not implemented" >&2; return 1; }
+cmd_usercluster_delete() { echo "cmd_usercluster_delete: not implemented" >&2; return 1; }
+
+if [ "$1" = usercluster ]; then
+  "cmd_usercluster_$2" "${@:3}"
+else
+  "cmd_$1"
+fi

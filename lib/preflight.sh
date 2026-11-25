@@ -16,7 +16,8 @@ preflight_config() {
 preflight_secrets() {
   local root="$1" file="$2"
   assert_gitignored "$root" secrets/secrets.env .rendered/x .cache/x config.env kkp-local-kubeconfig || return 1
-  load_secrets "$file"
+  load_secrets "$file" || return 1
+  check_required_secrets
 }
 
 # preflight_host: required binaries (fatal) and host tuning (warnings with the

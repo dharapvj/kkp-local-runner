@@ -31,6 +31,21 @@ assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "up without secrets exits
 assert_contains "$out" "secrets" "up without secrets mentions secrets"
 assert_eq "0" "$(find "$stubs" -name "*.called" | wc -l)" "kind/podman never invoked before checks pass"
 
+# usercluster subcommand validation
+for args in "usercluster" "usercluster bogus x" "usercluster create" "usercluster tunnels x" "usercluster tunnels x bogus"; do
+  # shellcheck disable=SC2086
+  out="$(run $args)"; rc=$?
+  assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "'${args}' exits non-zero"
+  assert_contains "$out" "Usage" "'${args}' prints usage"
+done
+
+# valid forms are dispatched to cmd_usercluster_<verb> (stubs until implemented)
+for args in "usercluster create demo" "usercluster join demo" "usercluster delete demo" "usercluster tunnels demo status"; do
+  # shellcheck disable=SC2086
+  out="$(run $args)"
+  assert_contains "$out" "cmd_usercluster_" "'${args}' reaches its handler"
+done
+
 # I1: environment wins over config.env
 cfg="$(mktemp)"; printf 'VERSION=bogus\nRECREATE_CLUSTER=true\n' >"$cfg"
 out="$(VERSION=v2.31.4 KKP_CONFIG_FILE="$cfg" KKP_SECRETS_FILE=/nonexistent/secrets.env run up)"

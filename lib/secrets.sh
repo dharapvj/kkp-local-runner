@@ -22,6 +22,30 @@ load_secrets() {
   set +a
 }
 
+# required_secret_names: the variables that must be set (and not CHANGEME) for
+# the current switches. IAP/dex-client secrets are needed once any MLA stack is on.
+required_secret_names() {
+  printf '%s\n' DASHBOARD_LOGIN_EMAIL DEX_STATIC_PASSWORD_HASH DEX_KUBERMATIC_CLIENT_SECRET \
+    DEX_ISSUER_CLIENT_SECRET ISSUER_COOKIE_KEY SERVICE_ACCOUNT_KEY
+  if [ "${SEED_MLA:-false}" = true ] || [ "${USERCLUSTER_MLA:-false}" = true ]; then
+    printf '%s\n' DEX_IAP_GRAFANA_SECRET DEX_IAP_ALERTMANAGER_SECRET DEX_IAP_PROMETHEUS_SECRET \
+      DEX_IAP_GRAFANA_USER_SECRET DEX_IAP_ALERTMANAGER_USER_SECRET IAP_COOKIE_SECRET
+  fi
+}
+
+# check_required_secrets: returns 1, naming every required variable that is
+# unset, empty or still CHANGEME.
+check_required_secrets() {
+  local name rc=0
+  for name in $(required_secret_names); do
+    if [ -z "${!name:-}" ] || [ "${!name}" = CHANGEME ]; then
+      echo "Error: secret ${name} is missing or still CHANGEME in secrets/secrets.env." >&2
+      rc=1
+    fi
+  done
+  return "$rc"
+}
+
 # render_templates <tmpl_dir> <out_dir>: *.tmpl files are rendered (suffix
 # dropped), other files copied. __KKP_DOMAIN__ comes from $KKP_DOMAIN and
 # __SECRET_<NAME>__ from $<NAME>. Fails if a referenced variable is unset or a

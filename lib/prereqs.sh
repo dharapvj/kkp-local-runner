@@ -95,8 +95,9 @@ check_bpffs() {
 check_pids_limit() {
   local pids conf="${KKP_CONTAINERS_CONF:-/etc/containers/containers.conf}"
   # `|| true`: absent conf files make grep fail, which must not abort the run.
-  pids="$(grep -hs '^pids_limit' "$conf" "${conf%.conf}.conf.d"/*.conf 2>/dev/null | tail -n1 | tr -dc '0-9' || true)"
-  if [ -n "$pids" ] && [ "$pids" -ge 16384 ]; then
+  pids="$(grep -hs '^pids_limit' "$conf" "${conf%.conf}.conf.d"/*.conf 2>/dev/null | tail -n1 | grep -oE -- '-?[0-9]+' | head -n1 || true)"
+  # 0 and -1 mean unlimited
+  if [ -n "$pids" ] && { [ "$pids" -ge 16384 ] || [ "$pids" -le 0 ]; }; then
     _pc_ok pids_limit "$pids"
   else
     _pc_warn pids_limit "podman pids_limit < 16384; fix: set 'pids_limit = 16384' under [containers] in /etc/containers/containers.conf (or ./kkp-local.sh prereqs install)"

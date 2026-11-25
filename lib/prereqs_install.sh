@@ -58,12 +58,32 @@ verify_sha256() {
   [ -n "$2" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
 }
 
+# sysctl_dropin: the target values, but never LOWER than what the host already has (a host
+# with 1048576 inotify watches must not be cut to 524288). Per key the written value is
+# max(current runtime value, target); once applied, re-evaluating gives the same content.
 sysctl_dropin() {
-  printf '%s\n' 'fs.inotify.max_user_instances=512' 'fs.inotify.max_user_watches=524288' 'net.ipv4.ip_forward=1'
+  local root="${KKP_PROC_SYS:-/proc/sys}" key path target cur
+  for key in "fs.inotify.max_user_instances 512" "fs.inotify.max_user_watches 524288" "net.ipv4.ip_forward 1"; do
+    # shellcheck disable=SC2086  # splitting "name target" is intended
+    set -- $key
+    path="${root}/${1//./\/}"
+    target="$2"
+    cur="$(cat "$path" 2>/dev/null || echo 0)"
+    [[ "$cur" =~ ^[0-9]+$ ]] || cur=0
+    printf '%s=%s\n' "$1" "$((cur > target ? cur : target))"
+  done
 }
 
+# containers_dropin: pids_limit 16384, unless the host already has a higher value (or
+# unlimited: 0/-1), which is kept. Reads containers.conf and containers.conf.d/*.conf
+# (last one wins, as podman does), including our own file once it exists.
 containers_dropin() {
-  printf '%s\n' '[containers]' 'pids_limit = 16384'
+  local conf="${KKP_CONTAINERS_CONF:-/etc/containers/containers.conf}" cur
+  cur="$(grep -hs '^pids_limit' "$conf" "${conf%.conf}.conf.d"/*.conf 2>/dev/null | tail -n1 | grep -oE -- '-?[0-9]+' | head -n1 || true)"
+  if [ -z "$cur" ] || { [ "$cur" -gt 0 ] && [ "$cur" -lt 16384 ]; }; then
+    cur=16384
+  fi
+  printf '%s\n%s\n' '[containers]' "pids_limit = ${cur}"
 }
 
 _kkp_bindir() { echo "${KKP_PREFIX:-}/usr/local/bin"; }

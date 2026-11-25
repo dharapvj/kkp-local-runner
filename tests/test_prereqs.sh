@@ -100,6 +100,10 @@ assert_contains "$(good env KKP_BPFFS_PATH="$tmp/cg" bash -c 'source lib/common.
 assert_contains "$(good env KKP_DISK_MIN_KB=999999999999 bash -c 'source lib/common.sh; source lib/platform.sh; source lib/memory.sh; source lib/prereqs.sh; prereqs_check')" "WARN: disk" "low disk WARN"
 printf '[containers]\npids_limit = 2048\n' >"$tmp/containers/containers.conf"
 assert_contains "$(good prereqs_check)" "WARN: pids_limit" "low pids_limit WARN"
+printf '[containers]\npids_limit = 0\n' >"$tmp/containers/containers.conf"
+assert_eq "0" "$(good prereqs_check | grep -c 'WARN: pids_limit')" "pids_limit 0 (unlimited) is fine"
+printf '[containers]\npids_limit = -1\n' >"$tmp/containers/containers.conf"
+assert_eq "0" "$(good prereqs_check | grep -c 'WARN: pids_limit')" "pids_limit -1 (unlimited) is fine"
 printf '[containers]\npids_limit = 16384\n' >"$tmp/containers/containers.conf"
 
 # firewall (native only)

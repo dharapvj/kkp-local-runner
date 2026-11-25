@@ -23,9 +23,36 @@ good="$(sha256sum "$tmp/f" | awk '{print $1}')"
 assert_ok "matching hash" verify_sha256 "$tmp/f" "$good"
 assert_fail "wrong hash" verify_sha256 "$tmp/f" "0000"
 
-# --- drop-in contents are exact
-assert_eq $'fs.inotify.max_user_instances=512\nfs.inotify.max_user_watches=524288\nnet.ipv4.ip_forward=1' "$(sysctl_dropin)" "sysctl drop-in"
-assert_eq $'[containers]\npids_limit = 16384' "$(containers_dropin)" "containers drop-in"
+# --- sysctl drop-in: raises what is below the target, never lowers what is already higher
+mkdir -p "$tmp/procsys/fs/inotify" "$tmp/procsys/net/ipv4"
+setsys() { echo "$1" >"$tmp/procsys/fs/inotify/max_user_instances"; echo "$2" >"$tmp/procsys/fs/inotify/max_user_watches"; echo "$3" >"$tmp/procsys/net/ipv4/ip_forward"; }
+export KKP_PROC_SYS="$tmp/procsys"
+setsys 128 8192 0
+assert_eq $'fs.inotify.max_user_instances=512\nfs.inotify.max_user_watches=524288\nnet.ipv4.ip_forward=1' "$(sysctl_dropin)" "low host: the targets are written"
+setsys 2048 1048576 1
+assert_eq $'fs.inotify.max_user_instances=2048\nfs.inotify.max_user_watches=1048576\nnet.ipv4.ip_forward=1' "$(sysctl_dropin)" "higher host values are kept, never lowered"
+setsys 256 1048576 1
+assert_eq $'fs.inotify.max_user_instances=512\nfs.inotify.max_user_watches=1048576\nnet.ipv4.ip_forward=1' "$(sysctl_dropin)" "per key: only the low one is raised"
+rm -rf "$tmp/procsys"; export KKP_PROC_SYS="$tmp/nonexistent"
+assert_eq $'fs.inotify.max_user_instances=512\nfs.inotify.max_user_watches=524288\nnet.ipv4.ip_forward=1' "$(sysctl_dropin)" "unreadable /proc/sys: the targets"
+mkdir -p "$tmp/procsys/fs/inotify" "$tmp/procsys/net/ipv4"; setsys 128 8192 0; export KKP_PROC_SYS="$tmp/procsys"
+# idempotent: once applied (runtime == written value) the content does not change
+first="$(sysctl_dropin)"; setsys 512 524288 1
+assert_eq "$first" "$(sysctl_dropin)" "re-evaluating after the drop-in took effect gives the same content"
+cc="$tmp/cc"; mkdir -p "$cc/containers.conf.d"
+export KKP_CONTAINERS_CONF="$cc/containers.conf"
+assert_eq $'[containers]\npids_limit = 16384' "$(containers_dropin)" "no pids_limit configured: the target"
+printf '[containers]\npids_limit = 2048\n' >"$cc/containers.conf"
+assert_eq $'[containers]\npids_limit = 16384' "$(containers_dropin)" "lower configured value is raised"
+printf '[containers]\npids_limit = 32768\n' >"$cc/containers.conf"
+assert_eq $'[containers]\npids_limit = 32768' "$(containers_dropin)" "higher configured value is kept, never lowered"
+printf '[containers]\npids_limit = 0\n' >"$cc/containers.conf"
+assert_eq $'[containers]\npids_limit = 0' "$(containers_dropin)" "unlimited (0) is kept"
+printf '[containers]\npids_limit = -1\n' >"$cc/containers.conf"
+assert_eq $'[containers]\npids_limit = -1' "$(containers_dropin)" "unlimited (-1) is kept"
+printf '[containers]\npids_limit = 2048\n' >"$cc/containers.conf"; printf '[containers]\npids_limit = 65536\n' >"$cc/containers.conf.d/50-other.conf"
+assert_eq $'[containers]\npids_limit = 65536' "$(containers_dropin)" "a drop-in with a higher value wins and is kept"
+rm -f "$cc/containers.conf" "$cc/containers.conf.d/50-other.conf"
 
 # --- fake "release" artifacts and a recording world
 printf '#!/bin/sh\necho "kind v0.33.0 go1.24 linux/amd64"\n' >"$rel/kind"

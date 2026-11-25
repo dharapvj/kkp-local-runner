@@ -47,8 +47,8 @@ installer can do it. A second seed comes after this phase.
 - IAP's oauth2-proxy must trust dex: keep using the CA issuer
   (`ca-issuer`) and distribute its CA to IAP/MLA (the old
   `createIapTrustedCaSecret` idea; the installer's `customProviderCA` value).
-- Memory: the whole stack is heavy for one WSL VM; document the expected
-  footprint and keep every component at 1 replica.
+- Memory: the target VM is 11 GB (see "Memory" below); every component is
+  tuned for a small footprint and the result is documented.
 
 ## Approaches considered
 1. **Subcommands plus a config-driven `up`** (chosen): `up` deploys what
@@ -146,10 +146,16 @@ exact worker naming (`kkp-worker-<cluster>` as before is fine).
   minor, and refuses (before creating anything) a `USERCLUSTER_K8S_VERSION`
   whose minor is greater than the kind node's. Downloading matching binaries is
   out of scope.
-- **Memory.** Target VM: at least 16 GB for the full stack. `up` warns (does not
-  refuse) when MemAvailable is below a threshold chosen from the spike-3
-  measurement, and names which switches to turn off. This VM currently has
-  11 GB total.
+- **Memory (agreed with the user).** Target is the current 11 GB WSL VM, no
+  increase for now. Reducing memory is an explicit goal of this phase: every
+  component gets requests/limits and replicas sized for a test setup (single
+  replica, small caches/volumes, disable what is not needed such as karma,
+  helm-exporter or loki/cortex components where the chart allows, short
+  retention). The builder measures actual usage (`kubectl top`/cgroup via
+  `podman stats`) per component after the stack is up, records it in
+  `docs/memory-budget.md`, and iterates on the values until the full stack plus
+  one user cluster fits with headroom. `up` warns (does not refuse) when
+  MemAvailable is below the measured threshold and names switches to turn off.
 - **Routes.** If the spike shows `seed-mla`/`usercluster-mla` do not create
   Gateway HTTPRoutes/TLS for the UIs on a master==seed cluster, this repo
   renders its own HTTPRoutes (config, not charts), keeping the UIs.

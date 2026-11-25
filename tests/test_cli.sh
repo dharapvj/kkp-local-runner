@@ -100,6 +100,21 @@ assert_eq "no" "$([ -f "$stubs/sudo.called" ] && echo yes || echo no)" "prereqs 
 assert_eq "yes" "$([ -f "$stubs/sudo.called" ] && echo yes || echo no)" "prereqs install does use sudo"
 rm -f "$stubs/sudo.called" "$stubs/sudo"
 
+# remote subcommand: validated, and it never needs local sudo
+for args in "remote" "remote kkp-box" "remote bad;host status"; do
+  # shellcheck disable=SC2086
+  out="$(run $args)"; rc=$?
+  assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "'${args}' exits non-zero"
+done
+out="$(run remote 'a b' status)"
+assert_contains "$out" "invalid" "invalid remote host rejected by the CLI"
+for b in ssh rsync scp; do printf '#!/bin/sh\necho called >> "%s/remote.called"\nexit 0\n' "$stubs" >"$stubs/$b"; chmod +x "$stubs/$b"; done
+printf '#!/bin/sh\necho called >> "%s/sudo2.called"\nexit 0\n' "$stubs" >"$stubs/sudo"; chmod +x "$stubs/sudo"
+(unset KKP_SKIP_SUDO; PATH="$stubs:$PATH" bash "$cli" remote kkp-box status >/dev/null 2>&1)
+assert_eq "yes" "$([ -f "$stubs/remote.called" ] && echo yes || echo no)" "remote reaches ssh/rsync/scp"
+assert_eq "no" "$([ -f "$stubs/sudo2.called" ] && echo yes || echo no)" "remote does not use local sudo"
+rm -f "$stubs"/{ssh,rsync,scp,sudo} "$stubs/remote.called" "$stubs/sudo2.called"
+
 # I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path
 printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"
 chmod +x "$stubs/sudo"

@@ -10,7 +10,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -28,6 +28,7 @@ Usage: $0 {up|down|status}
        $0 usercluster create|join|delete <name>
        $0 usercluster tunnels <name> start|stop|status
        $0 prereqs check|install [--yes]
+       $0 remote <host> <command...> | attach | fetch | kubectl <args...>
 EOT
   exit 1
 }
@@ -55,12 +56,16 @@ case "${1:-}" in
       *) usage ;;
     esac
     ;;
+  remote)
+    [ $# -ge 3 ] || usage
+    valid_remote_host "$2" || { echo "Error: invalid remote host '${2}'." >&2; exit 1; }
+    ;;
   *) usage ;;
 esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a
@@ -77,8 +82,9 @@ USERCLUSTER="${USERCLUSTER:-}"
 
 # Rootful podman is required (cilium in user clusters needs the host's initial
 # user namespace; see the old kind-install/HANDOFF.md). KKP_SKIP_SUDO is for tests.
-# `prereqs check` only reads the system, so it runs as the invoking user.
-if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && ! { [ "$1" = prereqs ] && [ "$2" = check ]; }; then
+# `prereqs check` only reads the system, and `remote` only talks to another host,
+# so those run as the invoking user.
+if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "$1" != remote ] && ! { [ "$1" = prereqs ] && [ "$2" = check ]; }; then
   echo "Re-executing as root (rootful podman needed)."
   # sudo's secure_path would drop user-local tool dirs, so pass PATH explicitly;
   # HOME=/root keeps helm/kind state out of the invoking user's home.
@@ -205,7 +211,9 @@ cmd_usercluster_delete() {
 cmd_prereqs_check() { prereqs_check; }
 cmd_prereqs_install() { prereqs_install "$@"; }
 
-if [ "$1" = usercluster ] || [ "$1" = prereqs ]; then
+if [ "$1" = remote ]; then
+  remote_run "${@:2}"
+elif [ "$1" = usercluster ] || [ "$1" = prereqs ]; then
   "cmd_${1}_$2" "${@:3}"
 else
   "cmd_$1"

@@ -39,3 +39,19 @@ Preflight (`lib/memory.sh`) warns, and never refuses, when `MemAvailable` is bel
 the sum of: base 2600 + `SEED_MLA` 1500 + `USERCLUSTER_MLA` 1400 + `USERCLUSTER` 2500
 (each is the measured working set plus ~20%; the user-cluster figure is an estimate).
 Override with `KKP_MEM_NEEDED_MB`.
+
+## Disk (follow-up, measured 2026-11-25 on the same full stack)
+PVC sizes are not real allocations here: kind's `rancher.io/local-path` provisioner
+only uses what is written. Requested PVC capacity totalled ~150 GB (minio 50Gi,
+several 10Gi) but the real PVC data on the node was ~175 MB (mla grafana 90 MB,
+consul 64 MB, prometheus 19 MB, loki 2 MB; everything else < 1 MB). Shrinking the
+requested sizes therefore saves no disk (it would only change what `kubectl get pvc`
+shows), so none were changed; retention (prometheus 2d) is what bounds growth.
+
+Where the real disk goes (full stack, user cluster not running):
+- container images in the kind node's containerd: ~9.4 GB (the practical lever is
+  enabling fewer stacks),
+- the 4 registry mirror volumes: ~2.6 GB, persistent on purpose (faster re-creates);
+  remove them with `podman volume rm kind-registry-*-data` to reclaim it,
+- etcd of the seed ~150 MB, logs ~4 MB.
+A user cluster adds three 5Gi etcd PVCs that are also lazily used.

@@ -133,7 +133,7 @@ cmd_up() {
   echodate "Installing KKP ${VERSION} at https://${KKP_DOMAIN}"
   ensure_registry_mirrors
   local kkp_dir
-  kkp_dir="$(fetch_kkp "$VERSION" "$CACHE_DIR")"
+  kkp_dir="$(fetch_kkp "$VERSION" "$CACHE_DIR" "$EDITION" "$PULL_SECRET_FILE")"
   # the chart dependency archives ship inside the image; only a gap is ever downloaded
   ensure_chart_dependencies "${kkp_dir}/charts"
   if [ "$RECREATE_CLUSTER" != false ]; then

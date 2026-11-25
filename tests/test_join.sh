@@ -64,5 +64,57 @@ assert_eq "700" "$(stat -c %a "$sd/demo")" "state dir created 700"
 assert_ok "own 700 dir accepted" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
 chmod 777 "$sd/demo"
 assert_fail "world-writable state dir refused" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
+# --- the MLA gateway tunnel: the agents in the user cluster push to <cluster>.<seed>.<domain>:<nodeport>
+# of the seed's mla-gateway-ext, and only the apiserver/konnectivity ports were exposed on the host
+tt="$(mktemp -d)"; mkdir -p "$tt/bin"
+cat >"$tt/bin/kubectl" <<EOT
+#!/bin/bash
+echo "\$*" >> "$tt/kubectl.calls"
+case "\$*" in
+  *port-forward*) exec -a "kubectl port-forward \$*" sleep 25 ;;
+  *"get cluster"*address.port*) printf 30436 ;;
+  *"get svc konnectivity-server"*) printf 31203 ;;
+  *"get svc mla-gateway-ext"*)
+    n=\$(cat "$tt/svc.n" 2>/dev/null || echo 0); n=\$((n+1)); echo \$n >"$tt/svc.n"
+    [ -f "$tt/mla-present" ] && [ "\$n" -gt "\${MLA_SVC_AFTER:-0}" ] && printf 31581 || exit 1 ;;
+esac
+EOT
+chmod +x "$tt/bin/kubectl"
+export KKP_STATE_DIR="$tt/state"
+pf() { grep -c "port-forward" "$tt/kubectl.calls" 2>/dev/null || echo 0; }
+
+# MLA not enabled (no mla-gateway-ext service): only the two original tunnels
+PATH="$tt/bin:$PATH" tunnels_start /kc demo >/dev/null 2>&1
+sleep 0.3
+assert_eq "2" "$(find "$tt/state/demo" -name "*.pid" 2>/dev/null | wc -l)" "no MLA gateway service: apiserver + konnectivity tunnels only" || true
+PATH="$tt/bin:$PATH" tunnels_stop /kc demo >/dev/null 2>&1
+
+# MLA enabled: a third tunnel, host port = the service's NodePort, to the service port 80
+rm -rf "$tt/state" "$tt/kubectl.calls" "$tt/svc.n"; touch "$tt/mla-present"
+PATH="$tt/bin:$PATH" tunnels_start /kc demo >/dev/null 2>&1
+sleep 0.3
+cid="$(cluster_id_for demo)"
+assert_eq "3" "$(find "$tt/state/demo" -name "*.pid" 2>/dev/null | wc -l)" "with MLA enabled there are three tunnels"
+assert_eq "yes" "$([ -f "$tt/state/demo/mla-gateway.pid" ] && echo yes || echo no)" "one of them is mla-gateway"
+assert_contains "$(cat "$tt/kubectl.calls")" "port-forward -n cluster-${cid} svc/mla-gateway-ext --address 0.0.0.0 31581:80" "0.0.0.0:31581 -> svc/mla-gateway-ext:80"
+PATH="$tt/bin:$PATH" tunnels_start /kc demo >/dev/null 2>&1
+assert_eq "3" "$(find "$tt/state/demo" -name "*.pid" | wc -l)" "starting again does not duplicate any tunnel"
+PATH="$tt/bin:$PATH" tunnels_stop /kc demo >/dev/null 2>&1
+
+# right after MLA is switched on the service takes a moment: wait for it, then start the tunnel
+rm -rf "$tt/state" "$tt/kubectl.calls" "$tt/svc.n"
+PATH="$tt/bin:$PATH" MLA_SVC_AFTER=3 MLA_TUNNEL_WAIT_SLEEP=0 tunnels_add_mla_gateway /kc demo >/dev/null 2>&1; rc=$?
+sleep 0.3
+assert_eq "0" "$rc" "waits for the service to appear"
+assert_eq "yes" "$([ -f "$tt/state/demo/mla-gateway.pid" ] && echo yes || echo no)" "and then starts the tunnel"
+PATH="$tt/bin:$PATH" tunnels_stop /kc demo >/dev/null 2>&1
+rm -rf "$tt/state" "$tt/kubectl.calls" "$tt/svc.n"
+out="$(PATH="$tt/bin:$PATH" MLA_SVC_AFTER=999 MLA_TUNNEL_WAIT_SLEEP=0 MLA_TUNNEL_WAIT_ATTEMPTS=3 tunnels_add_mla_gateway /kc demo 2>&1)"; rc=$?
+assert_eq "1" "$rc" "gives up (returns 1) if the service never appears"
+assert_contains "$out" "mla-gateway-ext" "and says which service it waited for"
+PATH="$tt/bin:$PATH" tunnels_stop /kc demo >/dev/null 2>&1
+unset KKP_STATE_DIR
+rm -rf "$tt"
+
 rm -rf "$d" "$sd"
 finish

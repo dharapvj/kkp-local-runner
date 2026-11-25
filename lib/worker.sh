@@ -128,10 +128,13 @@ _start_tunnel() {
   fi
 }
 
-# tunnels_start <kubeconfig> <name>: apiserver-external and konnectivity-server,
-# detached, tracked by PID files; stale PID files are cleaned first.
+# tunnels_start <kubeconfig> <name>: apiserver-external, konnectivity-server and (when MLA is
+# enabled on the cluster) mla-gateway-ext, detached and tracked by PID files; stale PID files are
+# cleaned first. The agents of the user cluster push metrics/logs to
+# <cluster>.<seed>.<domain>:<nodeport of mla-gateway-ext> (TLS with client certs, passed through
+# untouched), a NodePort that exists only inside the seed, so it needs a tunnel like the others.
 tunnels_start() {
-  local kubeconfig="$1" name="$2" id ns dir apiport konport
+  local kubeconfig="$1" name="$2" id ns dir apiport konport mlaport
   id="$(cluster_id_for "$name")"
   ns="cluster-${id}"
   ensure_state_dir "$name" || return 1
@@ -144,7 +147,29 @@ tunnels_start() {
     return 1
   fi
   _start_tunnel "$kubeconfig" "$ns" "$dir" apiserver apiserver-external "$apiport" 443 || return 1
-  _start_tunnel "$kubeconfig" "$ns" "$dir" konnectivity konnectivity-server "$konport" 443
+  _start_tunnel "$kubeconfig" "$ns" "$dir" konnectivity konnectivity-server "$konport" 443 || return 1
+  mlaport="$(kubectl --kubeconfig "$kubeconfig" get svc mla-gateway-ext -n "$ns" -o jsonpath='{.spec.ports[0].nodePort}' 2>/dev/null || true)"
+  if [ -n "$mlaport" ]; then
+    _start_tunnel "$kubeconfig" "$ns" "$dir" mla-gateway mla-gateway-ext "$mlaport" 80
+  fi
+}
+
+# tunnels_add_mla_gateway <kubeconfig> <name>: for a cluster that just had MLA switched on, wait
+# for its mla-gateway-ext service (the cluster controller creates it a moment later), then start
+# the missing tunnel. Returns 1 if the service never appears.
+tunnels_add_mla_gateway() {
+  local kubeconfig="$1" name="$2" ns i
+  local attempts="${MLA_TUNNEL_WAIT_ATTEMPTS:-36}"
+  ns="cluster-$(cluster_id_for "$name")"
+  for ((i = 1; i <= attempts; i++)); do
+    if kubectl --kubeconfig "$kubeconfig" get svc mla-gateway-ext -n "$ns" >/dev/null 2>&1; then
+      tunnels_start "$kubeconfig" "$name"
+      return
+    fi
+    sleep "${MLA_TUNNEL_WAIT_SLEEP:-5}"
+  done
+  echodate "WARNING: service mla-gateway-ext did not appear in ${ns}; MLA data cannot reach the seed until its tunnel runs. Later: ./kkp-local.sh usercluster tunnels ${name} start"
+  return 1
 }
 
 tunnels_stop() {

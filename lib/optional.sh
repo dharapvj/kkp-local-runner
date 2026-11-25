@@ -56,7 +56,12 @@ install_optional_parts() {
   if [ -n "$cluster" ]; then
     if [ "$par" != false ]; then
       # created without MLA while the stacks installed: switch it on now that they are up
-      if [ "$cluster_rc" = 0 ] && [ "$ucl" = true ]; then usercluster_enable_mla "$kubeconfig" "$cluster" || rc=1; fi
+      if [ "$cluster_rc" = 0 ] && [ "$ucl" = true ]; then
+        usercluster_enable_mla "$kubeconfig" "$cluster" || rc=1
+        # the agents push through the seed's mla-gateway NodePort: it needs a tunnel on the host
+        # (a warning only: `usercluster tunnels <name> start` can add it later)
+        tunnels_add_mla_gateway "$kubeconfig" "$cluster" || true
+      fi
     else
       usercluster_create "$kubeconfig" "$cluster" && usercluster_join "$kubeconfig" "$cluster" || rc=1
     fi

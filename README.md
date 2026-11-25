@@ -107,7 +107,7 @@ The worker's kubelet is the kind node's version, so the cluster version must sat
 (e.g. after you upgraded it) unless `USERCLUSTER_K8S_VERSION` is set.
 Joining needs rootful podman, `/sys/fs/bpf` mounted and unlimited memlock (cilium eBPF).
 Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
-`/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a reboot (or WSL restart) run
+`/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity and, with MLA, `mla-gateway`) last for the session; after a reboot (or WSL restart) run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
 ## When 80/443 are taken: a reverse proxy in front
@@ -150,6 +150,15 @@ versions can no longer read, and the worker uses the kubeadm from the kind node.
 kubeadm that still reads it with `bash scripts/probe-kubeadm.sh` (downloads and checksum-verifies
 each one; no cluster needed), then set `KIND_NODE_IMAGE=kindest/node:<that version>` in
 `config.env`, delete the cluster (`./kkp-local.sh down`) and run `up` again.
+
+### MLA data from a user cluster
+The monitoring/logging agents in the user cluster push to
+`https://<cluster-id>.<seed>.<domain>:<NodePort>` (the seed's `mla-gateway-ext`, TLS with client
+certificates). That NodePort only exists inside the seed, so the `mla-gateway` tunnel exposes it on the
+host like the apiserver one; the name must resolve to the host (the same wildcard DNS as for the
+apiserver). Without the tunnel the agents log `connection refused` and Grafana stays empty. Check with
+`./kkp-local.sh usercluster tunnels <name> status`; add it with `... tunnels <name> start`. The host
+firewall must let the worker (on the same machine) reach that port, as it does for the apiserver one.
 
 ## Machine tuning
 ```

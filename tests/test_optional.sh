@@ -15,6 +15,7 @@ deploy_usercluster_mla() { sleep 0.3; rec "usercluster-mla"; }
 usercluster_create() { sleep 0.3; rec "create:$2:mla=${USERCLUSTER_RENDER_MLA:-unset}"; return "${FAIL_CREATE:-0}"; }
 usercluster_join() { sleep 0.3; rec "join:$2"; }
 usercluster_enable_mla() { rec "enable-mla:$2"; }
+tunnels_add_mla_gateway() { rec "mla-tunnel:$2"; return "${FAIL_TUNNEL:-0}"; }
 kubectl() { rec "kubectl:$*"; }
 
 run() { : >"$calls_file"; install_optional_parts /i /c /kc /r /r/custom >/dev/null 2>&1; echo "rc=$?"; tr '\n' ' ' <"$calls_file" | sed 's/ $//'; }
@@ -39,7 +40,7 @@ assert_contains "$seq_" "ensure:monitoring ensure:mla" "CA secrets are created b
 # the create/join chain is two 0.3s steps; with the stacks overlapping the whole thing stays near 0.6s
 assert_eq "1" "$([ "$took" -le 1 ] && echo 1 || echo 0)" "everything overlaps (took ${took}s for 0.3s steps and a 0.6s create+join chain)"
 assert_contains "$seq_" "create:demo:mla=false" "cluster created with MLA deferred (the stack is not up yet)"
-assert_contains "$seq_" "enable-mla:demo" "MLA enabled on the cluster afterwards"
+assert_contains "$seq_" "enable-mla:demo mla-tunnel:demo" "MLA enabled on the cluster, then its gateway tunnel (the agents push through it)"
 before="${seq_%%enable-mla:demo*}"
 for w in seed-mla usercluster-mla join:demo; do assert_contains "$before" "$w" "$w finished before MLA is enabled"; done
 assert_contains "$before" "kubectl:--kubeconfig /kc apply -f /r/settings.yaml" "settings applied before MLA is enabled"
@@ -57,6 +58,13 @@ assert_contains "${seq_%%kubectl:*}" "usercluster-mla" "sequential: usercluster-
 # without USERCLUSTER_MLA the cluster is not created deferred and nothing is enabled
 out="$(SEED_MLA=true USERCLUSTER_MLA=false USERCLUSTER=demo run)"
 assert_eq "0" "$(grep -c enable-mla <<<"$out")" "no MLA enabling when USERCLUSTER_MLA is off"
+
+# without USERCLUSTER_MLA there is no gateway tunnel
+out="$(SEED_MLA=true USERCLUSTER_MLA=false USERCLUSTER=demo run)"
+assert_eq "0" "$(grep -c mla-tunnel <<<"$out")" "no MLA tunnel when USERCLUSTER_MLA is off"
+# a tunnel that cannot be started is a warning, not a failed install
+out="$(FAIL_TUNNEL=1 SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"
+assert_eq "rc=0" "$(sed -n '1p' <<<"$out")" "a failed MLA tunnel does not fail the install"
 
 # a failing stack: no MLA enabling, no settings; the cluster job still finishes cleanly
 out="$(FAIL_SEED=1 SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"

@@ -1,8 +1,8 @@
 #! /bin/bash
 # Domain selection for the local install. Meant to be sourced.
 
-# The domain embeds the WSL VM's own IP rather than 127.0.0.1: Windows can't
-# reach WSL via localhost on managed machines, and *.127.0.0.1.nip.io would
+# The domain embeds the host's own IP rather than 127.0.0.1: a browser on another
+# machine (or Windows, for WSL) cannot reach the host via localhost, and *.127.0.0.1.nip.io would
 # resolve to the pod itself in-cluster.
 #
 # ip_from_route_output <text>: the `src` address from `ip route get` output.
@@ -11,7 +11,7 @@ ip_from_route_output() {
 }
 
 # detect_ip: the host's primary IPv4, from the default route (works on any
-# interface name, WSL's eth0 or a native machine's enp5s0), else eth0.
+# interface name: WSL's eth0 or a native machine's enp5s0), else eth0.
 # KKP_IP_CMD overrides the whole lookup (used by tests).
 detect_ip() {
   local ip

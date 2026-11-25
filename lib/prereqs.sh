@@ -139,7 +139,7 @@ check_memory() {
   _pc_warn memory "${total} MiB total but about ${needed} MiB needed for what is enabled; ${advice}"
 }
 
-# check_firewall: native Linux only (WSL has no ufw in the path of the browser).
+# check_firewall: native Linux only (on WSL the browser reaches the VM through Windows, not through ufw).
 check_firewall() {
   local out
   [ "$(detect_platform)" = linux ] || return 0

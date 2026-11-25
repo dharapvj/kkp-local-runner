@@ -1,6 +1,6 @@
 # kkp-local-runner
 
-KKP 2.31+ on local kind (rootful podman, WSL2), installed with
+KKP 2.31+ on local kind (rootful podman; WSL2 or native Linux), installed with
 `kubermatic-installer deploy`. No ArgoCD, nothing compiled locally: the
 installer and charts come from `quay.io/kubermatic/kubermatic:<tag-or-sha>`.
 
@@ -10,12 +10,34 @@ and an optional bringyourown user cluster (phase 2). See
 a second seed is the next phase.
 
 ## Prerequisites
+`./kkp-local.sh prereqs check` reports what is missing (it changes nothing and needs no
+sudo); `./kkp-local.sh prereqs install` installs the missing pieces on Debian/Ubuntu
+(apt for podman/curl/tmux, pinned and checksum-verified kind, helm and kubectl, host
+tuning drop-ins) after listing the changes and asking. `up` runs the same checks and
+stops on a FAIL. WSL gets its own advice (memory cap in `.wslconfig`); native Linux
+gets a firewall check for 80/443.
+
 - `kind`, `helm`, `kubectl`, `podman`, `curl`, run from a **real terminal**
   (sudo needs a TTY; the script re-executes itself as root).
 - Host tuning (the script warns with the exact fix): `/sys/fs/bpf` mounted,
   podman `pids_limit = 16384` in `/etc/containers/containers.conf`.
-- Host ports **80 and 443** on the WSL VM must be free (the Gateway listens on
+- Host ports **80 and 443** on the machine must be free (the Gateway listens on
   fixed 80/443, so there is no port in any URL).
+
+## Running on another machine
+```
+./kkp-local.sh remote <host> prereqs check       # same checks, on the host
+./kkp-local.sh remote <host> prereqs install     # asks for the sudo password in a tmux session
+./kkp-local.sh remote <host> up                  # syncs the repo, runs in tmux, survives a dropped SSH
+./kkp-local.sh remote <host> attach              # reattach to the running session
+./kkp-local.sh remote <host> fetch               # copy *-admin.kubeconfig to ./remote/<host>/
+./kkp-local.sh remote <host> kubectl get pods -A # kubectl on the host (its seed kubeconfig is local to it)
+```
+Settings: `REMOTE_DIR` (default `~/kkp-local-runner`), `REMOTE_SSH_OPTS`, `REMOTE_TMUX_SESSION`.
+`secrets/secrets.env`, `config.env` and `custom/` are copied with scp (mode 600); nothing
+secret goes into a command line. The host needs sudo (asked once at the start, with a
+terminal) and, for long runs, tmux. Open the dashboard at the host's LAN IP.
+`REMOTE_SSH_OPTS` words and the command are validated; shell metacharacters are refused.
 
 ## Setup
 ```
@@ -31,7 +53,7 @@ gitignored, and `up` refuses to run if they are not. Never commit them.
 ./kkp-local.sh status
 ./kkp-local.sh down     # deletes the cluster, keeps the registry mirrors
 ```
-Dashboard: `https://kkp.<WSL-eth0-IP>.nip.io` (override with `DOMAIN` in
+Dashboard: `https://kkp.<host-IP>.nip.io` (the host's primary IPv4; reachable from other machines on the LAN) (override with `DOMAIN` in
 `config.env`); accept the self-signed CA warning. Use the kubeconfig
 `./kkp-local-kubeconfig`, not your current context.
 
@@ -73,7 +95,7 @@ The worker's kubelet is the kind node's version, so the cluster version must sat
 (e.g. after you upgraded it) unless `USERCLUSTER_K8S_VERSION` is set.
 Joining needs rootful podman, `/sys/fs/bpf` mounted and unlimited memlock (cilium eBPF).
 Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
-`/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a WSL restart run
+`/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a reboot (or WSL restart) run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
 ## Machine tuning

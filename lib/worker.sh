@@ -8,8 +8,8 @@
 # containerd) on the `kind` podman network. kubeadm/kubelet/kubectl are copied from
 # the kind node so there is no network dependency and the versions match. The
 # user cluster's apiserver and konnectivity NodePorts are only reachable inside the
-# seed, so they are exposed on the WSL host with kubectl port-forward (the
-# admin kubeconfig already points at <WSL-IP>:<nodeport>).
+# seed, so they are exposed on the host with kubectl port-forward (the
+# admin kubeconfig already points at <host-ip>:<nodeport>).
 
 KKP_SEED_NODE="${KKP_SEED_NODE:-kkp-local-control-plane}"
 KKP_WORKER_BASE_IMAGE="${KKP_WORKER_BASE_IMAGE:-docker.io/kindest/base:v20260601-995e8fa5}"
@@ -17,7 +17,7 @@ KKP_WORKER_BASE_IMAGE="${KKP_WORKER_BASE_IMAGE:-docker.io/kindest/base:v20260601
 worker_name() { echo "kkp-worker-$1"; }
 
 # tunnel_state_dir <name>: PID/log files. /run is a root-only tmpfs, cleared at boot:
-# nothing survives a WSL restart (by design); `usercluster tunnels <name> start`
+# nothing survives a reboot (by design); `usercluster tunnels <name> start`
 # recreates them, and stale PIDs from before a restart can never be reused.
 tunnel_state_root() { echo "${KKP_STATE_DIR:-/run/kkp-local-tunnels}"; }
 tunnel_state_dir() { echo "$(tunnel_state_root)/$1"; }

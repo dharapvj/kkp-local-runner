@@ -84,7 +84,7 @@ deploy_master() {
 }
 
 # patch_coredns_for_domain <kubeconfig> <domain>: in-cluster callers (e.g. the
-# API hitting its own dex issuer) must reach the Gateway Service, not the WSL IP.
+# API hitting its own dex issuer) must reach the Gateway Service, not the host IP.
 patch_coredns_for_domain() {
   local kubeconfig="$1" domain="$2" target corefile
   echodate "Patching CoreDNS so ${domain} resolves in-cluster to the Gateway Service."

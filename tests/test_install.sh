@@ -21,4 +21,12 @@ kubeconfig_point_in_cluster "$kc"
 assert_contains "$(cat "$kc")" "server: https://kubernetes.default.svc.cluster.local." "server rewritten"
 assert_contains "$(cat "$kc")" "certificate-authority-data: AAA" "CA data kept"
 rm -f "$kc"
+# deploy_master must not preflight-connect to the Seed's in-cluster kubeconfig
+# from the host (breaks every re-run once the Seed exists).
+stub="$(mktemp)"
+printf '#!/bin/sh\necho "$@" > "%s.args"\n' "$stub" >"$stub"
+chmod +x "$stub"
+deploy_master "$stub" /charts /kc /rendered >/dev/null
+assert_contains "$(cat "$stub.args")" "--skip-seed-validation kubermatic" "deploy skips host-side seed validation"
+rm -f "$stub" "$stub.args"
 finish

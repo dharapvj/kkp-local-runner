@@ -18,15 +18,15 @@ containerdConfigPatches:
 - |-
 EOF_HEAD
     registry_containerd_patch | sed 's/^/  /'
-    cat <<'EOF_TAIL'
+    cat <<EOF_TAIL
 nodes:
 - role: control-plane
   extraPortMappings:
   - containerPort: 30080
-    hostPort: 80
+    hostPort: ${KKP_HOST_HTTP_PORT:-80}
     protocol: TCP
   - containerPort: 30443
-    hostPort: 443
+    hostPort: ${KKP_HOST_HTTPS_PORT:-443}
     protocol: TCP
 EOF_TAIL
   } >"$out"

@@ -50,6 +50,9 @@ install_issuers_when_ready() {
     certificate/local-kind-ca -n cert-manager --timeout=10s
 }
 
+# --skip-seed-validation: once the Seed exists its kubeconfig points at the
+# in-cluster API address, which the host-side installer cannot resolve, so the
+# preflight would fail every re-run.
 # deploy_master <installer> <charts_dir> <kubeconfig> <rendered_dir>
 deploy_master() {
   local installer="$1" charts="$2" kubeconfig="$3" rendered="$4"
@@ -59,7 +62,8 @@ deploy_master() {
     --config "${rendered}/kubermatic.yaml" \
     --helm-values "${rendered}/helm-values.yaml" \
     --storageclass copy-default \
-    --disable-telemetry
+    --disable-telemetry \
+    --skip-seed-validation kubermatic
 }
 
 # patch_coredns_for_domain <kubeconfig> <domain>: in-cluster callers (e.g. the

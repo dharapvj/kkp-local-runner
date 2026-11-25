@@ -19,7 +19,8 @@ worker_name() { echo "kkp-worker-$1"; }
 # tunnel_state_dir <name>: PID/log files. /run is a root-only tmpfs, cleared at boot:
 # nothing survives a WSL restart (by design); `usercluster tunnels <name> start`
 # recreates them, and stale PIDs from before a restart can never be reused.
-tunnel_state_dir() { echo "${KKP_STATE_DIR:-/run/kkp-local-tunnels}/$1"; }
+tunnel_state_root() { echo "${KKP_STATE_DIR:-/run/kkp-local-tunnels}"; }
+tunnel_state_dir() { echo "$(tunnel_state_root)/$1"; }
 
 # ensure_state_dir <name>: creates the state dir 700 and refuses one that belongs to
 # someone else or is group/world accessible (root writes logs and kills PIDs from it).
@@ -251,7 +252,7 @@ teardown_user_clusters() {
     echodate "Removing worker ${c}."
     worker_remove "$name"
   done
-  for d in "${KKP_STATE_DIR:-/tmp/kkp-local-tunnels}"/*/; do
+  for d in "$(tunnel_state_root)"/*/; do
     [ -d "$d" ] || continue
     tunnels_stop "" "$(basename "$d")"
   done

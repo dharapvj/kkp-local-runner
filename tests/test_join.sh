@@ -9,6 +9,7 @@ assert_eq "kkp-worker-demo" "$(worker_name demo)" "worker container name"
 assert_eq "/tmp/x/demo" "$(KKP_STATE_DIR=/tmp/x tunnel_state_dir demo)" "state dir honours KKP_STATE_DIR"
 assert_eq "/run/kkp-local-tunnels/demo" "$(unset KKP_STATE_DIR; tunnel_state_dir demo)" "default state dir is root-only tmpfs"
 
+assert_eq "/run/kkp-local-tunnels" "$(unset KKP_STATE_DIR; tunnel_state_root)" "default state root is the same root-only dir teardown scans"
 assert_contains "$(worker_containerd_config)" 'endpoint = ["http://kind-registry-quay:5000"]' "worker uses the same registry mirrors as the kind node"
 
 # podman run flags the cilium/eBPF worker needs (from the proven earlier setup)

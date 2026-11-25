@@ -1,0 +1,24 @@
+#! /bin/bash
+source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/common.sh"
+source "$(dirname "$0")/../lib/install.sh"
+
+corefile=$'.:53 {\n    errors\n    kubernetes cluster.local in-addr.arpa ip6.arpa {\n       pods insecure\n    }\n    forward . /etc/resolv.conf\n}'
+target="envoy-x.envoy-gateway-controller.svc.cluster.local"
+
+once="$(coredns_add_rewrite "$corefile" kkp.1.2.3.4.nip.io "$target")"
+assert_contains "$once" "rewrite name kkp.1.2.3.4.nip.io ${target}" "rewrite added"
+assert_eq "1" "$(grep -c 'rewrite name' <<<"$once")" "exactly one rewrite"
+twice="$(coredns_add_rewrite "$once" kkp.1.2.3.4.nip.io "$target")"
+assert_eq "$once" "$twice" "idempotent"
+rw="$(grep -n 'rewrite name' <<<"$once" | cut -d: -f1)"
+k="$(grep -n 'kubernetes cluster.local' <<<"$once" | cut -d: -f1)"
+assert_eq "1" "$([ "$rw" -lt "$k" ] && echo 1 || echo 0)" "rewrite precedes kubernetes plugin"
+
+kc="$(mktemp)"
+printf 'clusters:\n- cluster:\n    certificate-authority-data: AAA\n    server: https://127.0.0.1:41234\n  name: kind-x\n' >"$kc"
+kubeconfig_point_in_cluster "$kc"
+assert_contains "$(cat "$kc")" "server: https://kubernetes.default.svc.cluster.local." "server rewritten"
+assert_contains "$(cat "$kc")" "certificate-authority-data: AAA" "CA data kept"
+rm -f "$kc"
+finish

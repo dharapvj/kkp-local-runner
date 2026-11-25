@@ -33,22 +33,47 @@ EOT
   done
 }
 
+# ensure_registry_mirror <name> <upstream_url>
+# The quay mirror authenticates to quay.io with KKP_QUAY_PROXY_USER / KKP_QUAY_PROXY_PASS when they
+# are set (EDITION=ee: the private EE images then pull through the cache). The password goes to
+# podman through its environment (`-e VAR` with no value), never on a command line; a fingerprint
+# label (sha256 of user:password) detects a change, which recreates the container while the cache
+# volume is kept. Without credentials (CE) a mirror that has them is recreated without.
 ensure_registry_mirror() {
   local name="$1" upstream="$2" container="kind-registry-${1}"
+  local user="" pass="" want="" have
+  local -a cred_args=()
+  if [ "$name" = quay ]; then
+    user="${KKP_QUAY_PROXY_USER:-}"
+    pass="${KKP_QUAY_PROXY_PASS:-}"
+  fi
+  if [ -n "$user" ]; then
+    want="$(printf '%s:%s' "$user" "$pass" | sha256sum | cut -d' ' -f1)"
+    cred_args=(-e REGISTRY_PROXY_USERNAME -e REGISTRY_PROXY_PASSWORD)
+  fi
   if podman container inspect "$container" >/dev/null 2>&1; then
-    if [ "$(podman inspect -f '{{.State.Running}}' "$container")" != "true" ]; then
-      echodate "Starting existing (stopped) registry mirror '${container}'."
-      podman start "$container" >/dev/null
+    have="$(podman inspect -f '{{index .Config.Labels "kkp-local.proxy-cred"}}' "$container" 2>/dev/null || true)"
+    [ "$have" != "<no value>" ] || have=""
+    if [ "$have" = "$want" ]; then
+      if [ "$(podman inspect -f '{{.State.Running}}' "$container")" != "true" ]; then
+        echodate "Starting existing (stopped) registry mirror '${container}'."
+        podman start "$container" >/dev/null
+      fi
+      return
     fi
-    return
+    echodate "Recreating registry mirror '${container}' (its upstream credentials changed; the cache volume is kept)."
+    podman rm -f "$container" >/dev/null
   fi
   echodate "Creating registry mirror '${container}' (upstream: ${upstream})."
   # REGISTRY_PROXY_TTL=0s: registry:2 evicts cached blobs after 7d by
   # default; this is meant to be a permanent cache.
-  podman run -d --restart=always --name "$container" --network kind \
+  REGISTRY_PROXY_USERNAME="$user" REGISTRY_PROXY_PASSWORD="$pass" \
+    podman run -d --restart=always --name "$container" --network kind \
+    --label "kkp-local.proxy-cred=${want}" \
     -v "${container}-data:/var/lib/registry" \
     -e REGISTRY_PROXY_REMOTEURL="$upstream" \
     -e REGISTRY_PROXY_TTL=0s \
+    "${cred_args[@]}" \
     registry:2 >/dev/null
 }
 

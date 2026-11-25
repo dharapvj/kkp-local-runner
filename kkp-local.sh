@@ -120,6 +120,16 @@ cmd_up() {
     IMAGE_PULL_SECRET_JSON="$(pull_secret_compact "$PULL_SECRET_FILE")"
     EDITION_EE=true
     export IMAGE_PULL_SECRET_JSON
+    # the quay pull-through mirror logs in with the same robot account, so the private EE
+    # images can be pulled through (and cached by) it
+    mapfile -t quay_creds < <(pull_secret_quay_credentials "$PULL_SECRET_FILE")
+    if [ -z "${quay_creds[0]:-}" ] || [ -z "${quay_creds[1]:-}" ]; then
+      echo "Error: no usable quay.io credentials (user and token) in ${PULL_SECRET_FILE}." >&2
+      return 1
+    fi
+    export KKP_QUAY_PROXY_USER="${quay_creds[0]}" KKP_QUAY_PROXY_PASS="${quay_creds[1]}"
+  else
+    unset KKP_QUAY_PROXY_USER KKP_QUAY_PROXY_PASS
   fi
   export EDITION_EE
   preflight_secrets "$ROOT" "$SECRETS_FILE"

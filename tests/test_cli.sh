@@ -143,6 +143,13 @@ assert_contains "$out" "chmod 600" "a world-readable pull secret is refused with
 chmod 600 "$ps"
 out="$(VERSION=v2.31.4 EDITION=ee KKP_PULL_SECRET_FILE="$ps" KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
 assert_contains "$out" "secrets" "a valid pull secret passes and the run reaches the secrets check"
+# a pull secret with a quay.io entry but no usable user:token must stop the run (not run with an anonymous mirror)
+printf '{"auths":{"quay.io/kubermatic":{"auth":"%s"}}}' "$(printf 'nocolon' | base64 -w0)" >"$ps"; chmod 600 "$ps"
+rm -f "$stubs"/*.called
+out="$(VERSION=v2.31.4 EDITION=ee KKP_PULL_SECRET_FILE="$ps" KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "unusable credentials stop the run"
+assert_contains "$out" "credentials" "saying so"
+assert_eq "0" "$(find "$stubs" -name '*.called' | wc -l)" "before any kind/podman call"
 rm -f "$ps"
 
 # I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path

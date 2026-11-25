@@ -88,8 +88,35 @@ _tool_needs_install() {
   return 1
 }
 
-_dropin_current() {
-  [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]
+# _dropin_state <file> <content>: ok | perms | write
+#   ok     content matches and the modes are right (file 644, directory 755)
+#   perms  content matches but a mode is wrong (e.g. written under umask 077)
+#   write  missing or different
+_dropin_state() {
+  if [ ! -f "$1" ] || [ "$(cat "$1")" != "$2" ]; then
+    echo write
+    return 0
+  fi
+  if [ "$(stat -c %a "$1")" = 644 ] && [ "$(stat -c %a "$(dirname "$1")")" = 755 ]; then
+    echo ok
+  else
+    echo perms
+  fi
+}
+
+# _write_dropin <file> <content>: system config must be readable by every user (rootless
+# podman reads containers.conf.d as the normal user), whatever umask the caller has
+# (kkp-local.sh runs with umask 077 for its secrets).
+_write_dropin() {
+  local f="$1" dir
+  dir="$(dirname "$f")"
+  ( umask 022; mkdir -p "$dir" && printf '%s\n' "$2" >"$f" ) || return 1
+  chmod 755 "$dir" && chmod 644 "$f"
+}
+
+# _fix_dropin_perms <file>
+_fix_dropin_perms() {
+  chmod 755 "$(dirname "$1")" && chmod 644 "$1"
 }
 
 _missing_apt_packages() {
@@ -102,7 +129,7 @@ _missing_apt_packages() {
 
 # prereqs_plan: one line per change that is actually needed (empty when none).
 prereqs_plan() {
-  local pkgs t
+  local pkgs t pair
   pkgs="$(_missing_apt_packages)"
   [ -z "$pkgs" ] || echo "apt-get update, then install: ${pkgs}"
   for t in kind helm kubectl; do
@@ -110,8 +137,14 @@ prereqs_plan() {
       echo "download + verify + install: ${t} $(pin_version "$t") -> $(_kkp_bindir)/${t}"
     fi
   done
-  _dropin_current "$(_kkp_sysctl_file)" "$(sysctl_dropin)" || echo "write: $(_kkp_sysctl_file) (inotify limits, ip_forward)"
-  _dropin_current "$(_kkp_containers_file)" "$(containers_dropin)" || echo "write: $(_kkp_containers_file) (pids_limit)"
+  local f c
+  for pair in "$(_kkp_sysctl_file)|$(sysctl_dropin)|inotify limits, ip_forward" "$(_kkp_containers_file)|$(containers_dropin)|pids_limit"; do
+    f="${pair%%|*}"; c="${pair#*|}"; c="${c%|*}"
+    case "$(_dropin_state "$f" "$c")" in
+      write) echo "write: ${f} (${pair##*|})" ;;
+      perms) echo "fix permissions: ${f} (file 644, directory 755)" ;;
+    esac
+  done
   mountpoint -q "${KKP_BPFFS_PATH:-/sys/fs/bpf}" 2>/dev/null || echo "mount: bpffs at ${KKP_BPFFS_PATH:-/sys/fs/bpf}"
   return 0
 }
@@ -179,19 +212,23 @@ _prereqs_apply() {
     # shellcheck disable=SC2086
     apt-get install -y $pkgs || return 1
   fi
-  mkdir -p "$(_kkp_bindir)"
+  if [ ! -d "$(_kkp_bindir)" ]; then
+    ( umask 022; mkdir -p "$(_kkp_bindir)" ) && chmod 755 "$(_kkp_bindir)" || return 1
+  fi
   for t in kind helm kubectl; do
     [ -f "${tmpd}/${t}.bin" ] && install -m 755 "${tmpd}/${t}.bin" "$(_kkp_bindir)/${t}"
   done
-  if ! _dropin_current "$(_kkp_sysctl_file)" "$(sysctl_dropin)"; then
-    mkdir -p "$(dirname "$(_kkp_sysctl_file)")"
-    sysctl_dropin >"$(_kkp_sysctl_file)"
-    sysctl -p "$(_kkp_sysctl_file)" >/dev/null || true
-  fi
-  if ! _dropin_current "$(_kkp_containers_file)" "$(containers_dropin)"; then
-    mkdir -p "$(dirname "$(_kkp_containers_file)")"
-    containers_dropin >"$(_kkp_containers_file)"
-  fi
+  case "$(_dropin_state "$(_kkp_sysctl_file)" "$(sysctl_dropin)")" in
+    write)
+      _write_dropin "$(_kkp_sysctl_file)" "$(sysctl_dropin)" || return 1
+      sysctl -p "$(_kkp_sysctl_file)" >/dev/null || true
+      ;;
+    perms) _fix_dropin_perms "$(_kkp_sysctl_file)" || return 1 ;;
+  esac
+  case "$(_dropin_state "$(_kkp_containers_file)" "$(containers_dropin)")" in
+    write) _write_dropin "$(_kkp_containers_file)" "$(containers_dropin)" || return 1 ;;
+    perms) _fix_dropin_perms "$(_kkp_containers_file)" || return 1 ;;
+  esac
   if ! mountpoint -q "${KKP_BPFFS_PATH:-/sys/fs/bpf}" 2>/dev/null; then
     mount -t bpf bpf "${KKP_BPFFS_PATH:-/sys/fs/bpf}" || echodate "WARNING: could not mount bpffs; cilium user clusters need it."
   fi

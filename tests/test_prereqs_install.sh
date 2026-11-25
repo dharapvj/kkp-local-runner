@@ -50,6 +50,8 @@ host_has kind "kind v0.33.0 go1.24 linux/amd64"
 mkdir -p "$prefix/etc/sysctl.d" "$prefix/etc/containers/containers.conf.d"
 sysctl_dropin >"$prefix/etc/sysctl.d/99-kkp-local.conf"
 containers_dropin >"$prefix/etc/containers/containers.conf.d/99-kkp-local.conf"
+chmod 755 "$prefix/etc" "$prefix/etc/sysctl.d" "$prefix/etc/containers" "$prefix/etc/containers/containers.conf.d"
+chmod 644 "$prefix/etc/sysctl.d/99-kkp-local.conf" "$prefix/etc/containers/containers.conf.d/99-kkp-local.conf"
 assert_eq "" "$(prereqs_plan)" "nothing missing: empty plan"
 
 # --- plan on a host missing kind and tmux (and with a too-old kind counted as missing)
@@ -102,6 +104,27 @@ host_has tmux; rm -f "$tmp/calls"
 out="$(prereqs_install --yes 2>&1)"
 assert_eq "" "$(calls)" "second run: no download/apt/sysctl calls"
 assert_contains "$out" "Nothing to do" "second run says so"
+
+# kkp-local.sh runs with umask 077 (for secrets): the installed system files must STILL be
+# readable by other users (rootless podman reads containers.conf.d as the normal user)
+rm -rf "${prefix:?}/etc" "${prefix:?}/usr"; rm -f "$tmp/hostbin/kind"
+( umask 077; prereqs_install --yes >/dev/null 2>&1 ); rc=$?
+assert_eq "0" "$rc" "install under umask 077 succeeds"
+for d in etc etc/sysctl.d etc/containers etc/containers/containers.conf.d usr/local/bin; do
+  assert_eq "755" "$(stat -c %a "$prefix/$d")" "directory $d is 755 despite umask 077"
+done
+assert_eq "644" "$(stat -c %a "$prefix/etc/containers/containers.conf.d/99-kkp-local.conf")" "containers drop-in is 644 (readable by podman users)"
+assert_eq "644" "$(stat -c %a "$prefix/etc/sysctl.d/99-kkp-local.conf")" "sysctl drop-in is 644"
+assert_eq "755" "$(stat -c %a "$prefix/usr/local/bin/kind")" "binary is 755"
+
+# a host already broken by an earlier run (right content, wrong modes) is repaired, not skipped
+chmod 600 "$prefix/etc/containers/containers.conf.d/99-kkp-local.conf"; chmod 700 "$prefix/etc/containers/containers.conf.d"
+assert_contains "$(prereqs_plan)" "permissions" "plan notices wrong permissions"
+( umask 077; prereqs_install --yes >/dev/null 2>&1 )
+assert_eq "644" "$(stat -c %a "$prefix/etc/containers/containers.conf.d/99-kkp-local.conf")" "file mode repaired to 644"
+assert_eq "755" "$(stat -c %a "$prefix/etc/containers/containers.conf.d")" "directory mode repaired to 755"
+assert_eq "" "$(prereqs_plan)" "after the repair nothing is left to do"
+host_has kind "kind v0.33.0 go1.24 linux/amd64"
 
 # --- non-Debian hosts get instructions and no changes
 export KKP_OS_RELEASE="$tmp/os-fedora"; rm -f "$tmp/calls"; rm -rf "${prefix:?}/usr"

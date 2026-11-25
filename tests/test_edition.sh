@@ -1,5 +1,5 @@
 #! /bin/bash
-# shellcheck disable=SC2034,SC2317
+# shellcheck disable=SC2034,SC2317,SC2181
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/edition.sh"
@@ -100,19 +100,102 @@ assert_eq "$(cat "$tmp/before.yaml")" "$(cat "$tmp/kubermatic.yaml")" "and leave
 # --- cluster_edition / edition_guard (kubectl stubbed)
 kubectl() {
   case "$*" in
-    *"get deploy"*kubermatic-operator*) [ -n "${OPERATOR_IMAGE:-}" ] && printf '%s' "$OPERATOR_IMAGE" || return 1 ;;
+    *"get deploy"*kubermatic-operator*)
+      if [ -n "${API_ERROR:-}" ]; then echo "Unable to connect to the server: dial tcp: i/o timeout" >&2; return 1; fi
+      # a really absent operator: --ignore-not-found makes kubectl print nothing and succeed
+      case "$*" in *--ignore-not-found*) ;; *) [ -n "${OPERATOR_IMAGE:-}" ] || return 1 ;; esac
+      printf '%s' "${OPERATOR_IMAGE:-}" ;;
   esac
 }
 assert_eq "ee" "$(OPERATOR_IMAGE=quay.io/kubermatic/kubermatic-ee:v2.31.4 cluster_edition /kc)" "EE operator image -> ee"
 assert_eq "ce" "$(OPERATOR_IMAGE=quay.io/kubermatic/kubermatic:v2.31.4 cluster_edition /kc)" "CE operator image -> ce"
 assert_eq "" "$(unset OPERATOR_IMAGE; cluster_edition /kc)" "no operator -> empty (fresh cluster)"
-assert_ok "fresh cluster: any edition" bash -c "source lib/common.sh; source lib/edition.sh; kubectl() { return 1; }; edition_guard /kc ee"
+assert_ok "fresh cluster (operator really absent): any edition" bash -c "source lib/common.sh; source lib/edition.sh; kubectl() { printf ''; }; edition_guard /kc ee"
 export OPERATOR_IMAGE=quay.io/kubermatic/kubermatic:v2.31.4
 assert_ok "same edition passes" edition_guard /kc ce
 out="$(edition_guard /kc ee 2>&1)"; rc=$?
 assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "CE cluster + EDITION=ee refused"
 assert_contains "$out" "recreate" "tells the user to recreate"
+# I3: an API that cannot be read is NOT a fresh cluster: the guard must not wave the switch through
+out="$(API_ERROR=1 edition_guard /kc ee 2>&1)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "unreadable API: the guard fails"
+assert_contains "$out" "could not read" "saying why"
+assert_eq "" "$(API_ERROR=1 cluster_edition /kc 2>/dev/null)" "cluster_edition prints nothing on an API error"
+assert_eq "1" "$(API_ERROR=1 cluster_edition /kc >/dev/null 2>&1; [ $? -ne 0 ] && echo 1 || echo 0)" "and fails"
 unset -f kubectl
 
+# --- I2: the guard for a REUSED cluster runs from the kind cluster name, before anything is touched
+kind() {
+  case "$*" in
+    "get clusters") [ -n "${KIND_EXISTS:-}" ] && echo kkp-local ;;
+    "get kubeconfig --name kkp-local") echo "kubeconfig-content" ;;
+  esac
+}
+kubectl() {
+  case "$*" in *"get deploy"*kubermatic-operator*) printf '%s' "${OPERATOR_IMAGE:-}" ;; esac
+}
+export OPERATOR_IMAGE=quay.io/kubermatic/kubermatic-ee:v2.31.4
+out="$(KIND_EXISTS=1 edition_guard_existing kkp-local ce false 2>&1)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "reused EE cluster + EDITION=ce is refused up front"
+assert_contains "$out" "recreate" "with the fix"
+assert_ok "same edition passes" env KIND_EXISTS=1 bash -c "source lib/common.sh; source lib/edition.sh; $(declare -f kind kubectl); export OPERATOR_IMAGE=$OPERATOR_IMAGE; edition_guard_existing kkp-local ee false"
+assert_ok "no such kind cluster: nothing to guard" edition_guard_existing kkp-local ce false
+assert_ok "recreate=true: the cluster is about to be deleted, nothing to guard" env KIND_EXISTS=1 bash -c "source lib/common.sh; source lib/edition.sh; $(declare -f kind kubectl); export OPERATOR_IMAGE=$OPERATOR_IMAGE; edition_guard_existing kkp-local ce true"
+unset -f kind kubectl OPERATOR_IMAGE 2>/dev/null; unset OPERATOR_IMAGE
+
+# the order in `up`: the guard comes before the mirrors are touched (a switch must not change them first)
+guard_line="$(grep -n 'edition_guard_existing' "$(dirname "$0")/../kkp-local.sh" | head -1 | cut -d: -f1)"
+mirror_line="$(grep -n 'ensure_registry_mirrors' "$(dirname "$0")/../kkp-local.sh" | head -1 | cut -d: -f1)"
+assert_eq "1" "$([ -n "$guard_line" ] && [ "$guard_line" -lt "$mirror_line" ] && echo 1 || echo 0)" "kkp-local.sh runs the guard before ensure_registry_mirrors"
+
+# --- I1 + I4: overlay edge cases
+EXAMPLE="$(dirname "$0")/../secrets/kubermatic-overlay.yaml.example"
+cp "$tmp/before.yaml" "$tmp/k0.yaml"
+kubermatic_overlay_apply "$tmp/k0.yaml" "$EXAMPLE" >/dev/null 2>&1; rc=$?
+assert_eq "0" "$rc" "the shipped overlay example (all comments) is a no-op, not an error"
+assert_eq "$(cat "$tmp/before.yaml")" "$(cat "$tmp/k0.yaml")" "and changes nothing"
+printf '' >"$tmp/empty-overlay.yaml"; printf '\n\n# only comments\n' >"$tmp/comments.yaml"
+for f in "$tmp/empty-overlay.yaml" "$tmp/comments.yaml"; do
+  cp "$tmp/before.yaml" "$tmp/k0.yaml"; kubermatic_overlay_apply "$tmp/k0.yaml" "$f" >/dev/null 2>&1
+  assert_eq "0" "$?" "an overlay without content is a no-op ($(basename "$f"))"
+done
+
+PS='{"auths":{"quay.io/kubermatic":{"auth":"dXNlcjp0b2tlbg=="}}}'
+cat >"$tmp/ee-base.yaml" <<EOT
+apiVersion: kubermatic.k8c.io/v1
+kind: KubermaticConfiguration
+metadata:
+  name: kubermatic
+  namespace: kubermatic
+spec:
+  ingress:
+    domain: kkp.example.com
+  imagePullSecret: |
+    $PS
+EOT
+try_overlay() { # <overlay content> [expected pull secret]
+  printf '%s\n' "$1" >"$tmp/ov.yaml"; cp "$tmp/ee-base.yaml" "$tmp/ee.yaml"
+  kubermatic_overlay_apply "$tmp/ee.yaml" "$tmp/ov.yaml" "${2:-}" >/dev/null 2>"$tmp/ov.err"
+}
+try_overlay $'spec:\n  auth:\n    skipTokenIssuerTLSVerify: true' "$PS"; rc=$?
+assert_eq "0" "$rc" "a normal overlay passes with the EE pull secret check on"
+assert_contains "$(cat "$tmp/ee.yaml")" "skipTokenIssuerTLSVerify: true" "and is applied"
+try_overlay $'spec:\n  imagePullSecret: null' "$PS"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "an overlay that deletes the pull secret is refused for EE"
+assert_contains "$(cat "$tmp/ov.err")" "imagePullSecret" "naming it"
+assert_eq "$(cat "$tmp/ee-base.yaml")" "$(cat "$tmp/ee.yaml")" "and the config is untouched"
+try_overlay $'spec:\n  imagePullSecret: |\n    {"auths":{"quay.io":{"auth":"b3RoZXI6dG9rZW4="}}}' "$PS"
+assert_eq "1" "$([ $? -ne 0 ] && echo 1 || echo 0)" "an overlay that replaces the pull secret with another is refused for EE"
+try_overlay $'spec:\n  imagePullSecret: null' ""; rc=$?
+assert_eq "0" "$rc" "for CE (no expected secret) the overlay may do that"
+try_overlay $'kind: Secret\napiVersion: v1' "$PS"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "an overlay that changes kind/apiVersion is refused"
+try_overlay $'metadata:\n  name: other' "$PS"
+assert_eq "1" "$([ $? -ne 0 ] && echo 1 || echo 0)" "an overlay that renames the object is refused"
+try_overlay $'spec:\n  auth: {a: 1}\n---\nspec:\n  auth: {b: 2}' "$PS"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "a multi-document overlay is refused (the second would be silently ignored)"
+assert_contains "$(cat "$tmp/ov.err")" "one YAML document" "saying so"
+
+unset -f kubectl
 rm -rf "$tmp"
 finish

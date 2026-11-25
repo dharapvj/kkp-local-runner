@@ -63,27 +63,57 @@ sys.exit(1)
 PY
 }
 
-# kubermatic_overlay_apply <rendered_kubermatic_yaml> <overlay.yaml>: merge-patches the overlay
-# (JSON merge: maps merge, lists replace) over the config, offline via kubectl. No overlay file =
-# nothing to do; an invalid overlay fails and leaves the config untouched.
+# _cfg_field <file> <jsonpath>: a field of a (Kubermatic) config file, offline. `kubectl get` has no
+# --local, but an empty merge patch with --local reads the file without any cluster or CRD.
+_cfg_field() {
+  kubectl patch --local --type merge -f "$1" -p '{}' -o jsonpath="$2" 2>/dev/null
+}
+
+# kubermatic_overlay_apply <rendered_kubermatic_yaml> <overlay.yaml> [expected_pull_secret]
+# Merge-patches the overlay (JSON merge: maps merge, lists replace) over the config, offline via
+# kubectl. No overlay file, or one with only comments/blank lines (like the shipped example), is a
+# no-op. The overlay may not turn the object into something else (apiVersion/kind/name) and, when
+# an expected pull secret is given (EDITION=ee), may not change or remove it; it must be one YAML
+# document. Any failure leaves the config untouched.
 kubermatic_overlay_apply() {
-  local cfg="$1" overlay="$2" out
+  local cfg="$1" overlay="$2" want_ps="${3:-}" out docs got
   [ -f "$overlay" ] || return 0
-  out="$(mktemp)"
+  grep -qvE '^[[:space:]]*(#|$)' "$overlay" || return 0
+  docs="$(awk 'function flush() { if (has) n++; has = 0 } /^---[ \t]*$/ { flush(); next } !/^[ \t]*(#|$)/ { has = 1 } END { flush(); print n + 0 }' "$overlay")"
+  if [ "$docs" -gt 1 ]; then
+    echo "Error: ${overlay} must be one YAML document (a second one would be silently ignored)." >&2
+    return 1
+  fi
+  # same directory as the config (private, same filesystem: the rename is atomic)
+  out="$(mktemp "${cfg}.XXXXXX")"
   if ! kubectl patch --local --type merge -f "$cfg" --patch-file "$overlay" -o yaml >"$out" 2>/dev/null; then
     rm -f "$out"
-    echo "Error: could not merge ${overlay} into the KubermaticConfiguration (is it valid YAML with the same structure?)." >&2
+    echo "Error: could not merge ${overlay} into the KubermaticConfiguration (is kubectl installed, and is the overlay valid YAML with the same structure?)." >&2
     return 1
+  fi
+  if [ "$(_cfg_field "$cfg" '{.apiVersion}|{.kind}|{.metadata.name}')" != "$(_cfg_field "$out" '{.apiVersion}|{.kind}|{.metadata.name}')" ]; then
+    rm -f "$out"
+    echo "Error: ${overlay} may not change the apiVersion, kind or name of the KubermaticConfiguration." >&2
+    return 1
+  fi
+  if [ -n "$want_ps" ]; then
+    got="$(_cfg_field "$out" '{.spec.imagePullSecret}')"
+    if [ "$got" != "$want_ps" ]; then
+      rm -f "$out"
+      echo "Error: ${overlay} may not change or remove spec.imagePullSecret (EDITION=ee: it is the pull secret that was checked)." >&2
+      return 1
+    fi
   fi
   chmod 600 "$out"
   mv "$out" "$cfg"
 }
 
-# cluster_edition <kubeconfig>: ee | ce | "" (no operator yet), from the operator's image
+# cluster_edition <kubeconfig>: ee | ce | "" (the operator is really absent: a fresh cluster).
+# Fails if the cluster cannot be read at all: an unreadable API is NOT a fresh cluster.
 cluster_edition() {
   local image
-  image="$(kubectl --kubeconfig "$1" get deploy -n kubermatic kubermatic-operator \
-    -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)" || return 0
+  image="$(kubectl --kubeconfig "$1" get deploy -n kubermatic kubermatic-operator --ignore-not-found \
+    -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)" || return 1
   case "$image" in
     *kubermatic-ee*) echo ee ;;
     "") ;;
@@ -94,9 +124,30 @@ cluster_edition() {
 # edition_guard <kubeconfig> <wanted>: an existing cluster must already run the wanted edition
 edition_guard() {
   local have
-  have="$(cluster_edition "$1")"
+  if ! have="$(cluster_edition "$1")"; then
+    echo "Error: could not read the cluster's edition (is its API up?); not continuing, so a different edition is never applied by accident." >&2
+    return 1
+  fi
   if [ -n "$have" ] && [ "$have" != "$2" ]; then
     echo "Error: the cluster runs the ${have} edition but EDITION=${2}. Switching in place is not supported: recreate the cluster (./kkp-local.sh down, then up)." >&2
     return 1
   fi
+}
+
+# edition_guard_existing <kind_cluster_name> <wanted> <recreate>: the same check for a REUSED
+# cluster (RECREATE_CLUSTER=false), run before anything is changed (the mirrors, the fetch).
+edition_guard_existing() {
+  local name="$1" wanted="$2" recreate="$3" kc rc
+  [ "$recreate" = false ] || return 0
+  kind get clusters 2>/dev/null | grep -qx "$name" || return 0
+  kc="$(mktemp)"
+  if ! kind get kubeconfig --name "$name" >"$kc" 2>/dev/null; then
+    rm -f "$kc"
+    echo "Error: could not read the kubeconfig of the existing kind cluster '${name}'." >&2
+    return 1
+  fi
+  edition_guard "$kc" "$wanted"
+  rc=$?
+  rm -f "$kc"
+  return "$rc"
 }

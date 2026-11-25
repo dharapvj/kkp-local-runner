@@ -141,6 +141,9 @@ cmd_up() {
   export KIND_EXPERIMENTAL_PROVIDER=podman
 
   echodate "Installing KKP ${VERSION} at https://${KKP_DOMAIN}"
+  # a reused cluster must already run the wanted edition: checked BEFORE the mirrors or the
+  # fetch change anything (switching editions changes the quay mirror's credentials)
+  edition_guard_existing "$KIND_CLUSTER_NAME" "$EDITION" "$RECREATE_CLUSTER"
   ensure_registry_mirrors
   local kkp_dir
   kkp_dir="$(fetch_kkp "$VERSION" "$CACHE_DIR" "$EDITION" "$PULL_SECRET_FILE")"
@@ -159,7 +162,9 @@ cmd_up() {
   rm -rf "$RENDERED_DIR"
   render_templates "${ROOT}/templates/2.31" "$RENDERED_DIR"
   # secret-bearing overlay (optional), superimposed on the KubermaticConfiguration last
-  kubermatic_overlay_apply "${RENDERED_DIR}/kubermatic.yaml" "$OVERLAY_FILE"
+  ee_pull_secret=""
+  [ "$EDITION_EE" != true ] || ee_pull_secret="$IMAGE_PULL_SECRET_JSON"
+  kubermatic_overlay_apply "${RENDERED_DIR}/kubermatic.yaml" "$OVERLAY_FILE" "$ee_pull_secret"
   # optional user overlay (gitignored): custom/*.yaml are extra helm values,
   # custom/*.yaml.tmpl may use __KKP_DOMAIN__ / __SECRET_*__ tokens
   if [ -d "${ROOT}/custom" ]; then

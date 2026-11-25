@@ -36,6 +36,9 @@ gets a firewall check for 80/443.
 Settings: `REMOTE_DIR` (default `~/kkp-local-runner`; must be `~/<name>` or an absolute path
 with two components, and the sync refuses a non-empty directory that is not a runner checkout),
 `REMOTE_SSH_OPTS` (use `-oPort=N`-style options, `-p`/`-P` are refused), `REMOTE_TMUX_SESSION`.
+All ssh/scp/rsync calls of one `remote` command share a single SSH connection (ControlMaster,
+socket in a private dir), so a key passphrase is asked **once**, after a message saying so;
+`ssh-add` beforehand avoids it entirely. `REMOTE_SSH_MUX=false` turns sharing off.
 A finished or running tmux session is never reused: `remote <host> up` refuses and points at
 `attach`. Hosts without tmux run in the foreground; hosts without rsync get a tar copy
 (`prereqs install` adds both).

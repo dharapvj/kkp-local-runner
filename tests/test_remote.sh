@@ -65,6 +65,23 @@ assert_eq "0" "$rc" "-oPort / -oIdentityFile accepted"
 assert_contains "$(calls)" "-oPort=22" "option passed to ssh/scp/rsync"
 assert_contains "$(grep -c example "$(dirname "$0")/../config.env.example" >/dev/null; grep REMOTE_DIR "$(dirname "$0")/../config.env.example")" "'~/kkp-local-runner'" "config example quotes the tilde (I3)"
 
+# connection sharing: ONE authentication for all ssh/scp/rsync calls (no passphrase per call)
+export KKP_SSH_CONTROL_DIR="$tmp/ctl"
+reset
+out="$(remote_run kkp-box status 2>&1)"
+c="$(calls)"
+assert_contains "$c" "-oControlMaster=auto" "ControlMaster enabled"
+assert_contains "$c" "-oControlPersist=" "master connection persists between calls"
+assert_contains "$c" "-oControlPath=$tmp/ctl/%C" "control socket in the private dir"
+assert_eq "700" "$(stat -c %a "$tmp/ctl")" "control dir is mode 700"
+assert_eq "ssh|-oControlMaster=auto|-oControlPersist=10m|-oControlPath=$tmp/ctl/%C|kkp-box|true" "$(head -n1 <<<"$c")" "the very first call opens the shared connection"
+assert_contains "$out" "passphrase" "the user is told a passphrase prompt may follow"
+assert_eq "0" "$(grep -v ControlPath <<<"$c" | grep -cE '^(ssh|scp|rsync)')" "every ssh/scp/rsync call carries the sharing options"
+assert_contains "$(grep '^rsync' <<<"$c")" "ControlPath" "rsync's inner ssh shares the connection too"
+reset; REMOTE_SSH_MUX=false remote_run kkp-box status >/dev/null 2>&1
+assert_eq "0" "$(calls | grep -c ControlMaster)" "REMOTE_SSH_MUX=false turns sharing off"
+assert_eq "0" "$(calls | head -n1 | grep -c '|true$')" "no connect step without sharing"
+
 # --- hostile input never reaches ssh/rsync/scp
 reset
 for h in "a b" '$(touch x)' ';ls' '-oProxyCommand=x'; do

@@ -51,6 +51,34 @@ _remote_opts() {
   done
 }
 
+# _remote_mux_opts: share ONE ssh connection between every ssh/scp/rsync call, so a key
+# passphrase (or 2FA prompt) is asked once instead of once per call. Disabled with
+# REMOTE_SSH_MUX=false. Sets REMOTE_MUX=1 when active.
+_remote_mux_opts() {
+  local dir="${KKP_SSH_CONTROL_DIR:-${XDG_RUNTIME_DIR:-/tmp}/kkp-local-ssh-$(id -u)}"
+  REMOTE_MUX=0
+  [ "${REMOTE_SSH_MUX:-true}" != false ] || return 0
+  if ! [[ "$dir" =~ ^/[A-Za-z0-9._/-]+$ ]]; then
+    echodate "WARNING: control socket directory '${dir}' has unsupported characters; not sharing the ssh connection."
+    return 0
+  fi
+  mkdir -p "$dir" && chmod 700 "$dir" || return 0
+  if [ "$(stat -c %u "$dir")" != "$(id -u)" ] || [ "$(stat -c %a "$dir")" != 700 ]; then
+    echodate "WARNING: ${dir} is not private (owner/mode 700); not sharing the ssh connection."
+    return 0
+  fi
+  REMOTE_OPTS+=(-oControlMaster=auto -oControlPersist=10m "-oControlPath=${dir}/%C")
+  REMOTE_MUX=1
+}
+
+# remote_connect <host>: opens the shared connection up front, with a message, so the
+# one passphrase prompt is expected instead of appearing in the middle of a sync.
+remote_connect() {
+  [ "${REMOTE_MUX:-0}" = 1 ] || return 0
+  echodate "Opening the SSH connection to ${1} (a key passphrase prompt may appear once; running ssh-add beforehand avoids it)."
+  ssh "${REMOTE_OPTS[@]}" "$1" true
+}
+
 # remote_sync <host>: repo by rsync (tar over ssh when the host has no rsync yet), without
 # secrets/config; secrets, config and custom/ by scp, private on the host.
 remote_sync() {
@@ -111,6 +139,8 @@ remote_run() {
   for w in "$@"; do
     _valid_remote_word "$w" || { echo "Error: invalid character in remote command word '${w}'." >&2; return 1; }
   done
+  _remote_mux_opts
+  remote_connect "$host" || { echo "Error: could not connect to ${host}." >&2; return 1; }
 
   case "$1" in
     attach)

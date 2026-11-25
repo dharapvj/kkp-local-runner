@@ -144,7 +144,7 @@ remote_run() {
 
   case "$1" in
     attach)
-      ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux attach -t ${session}"
+      ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux -u attach -t ${session}"
       return
       ;;
     fetch)
@@ -166,12 +166,12 @@ remote_run() {
     fi
     remote_sync "$host" || return 1
     # tmux keeps the run alive if the SSH connection drops; the sudo prompt appears in the session
-    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux new-session -s ${session} 'cd ${dir} && ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
+    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux -u new-session -s ${session} 'export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
   else
     if remote_is_long "$@"; then
       echodate "WARNING: no tmux on ${host}; running in the foreground (a dropped connection will stop the run)."
     fi
     remote_sync "$host" || return 1
-    ssh -t "${REMOTE_OPTS[@]}" "$host" "cd ${dir} && ./kkp-local.sh $*"
+    ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && ./kkp-local.sh $*"
   fi
 }

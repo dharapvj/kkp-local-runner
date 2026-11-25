@@ -111,7 +111,9 @@ assert_contains "$c" "kkp-box:" "target host used"
 # --- long vs short commands
 reset; remote_run kkp-box up >/dev/null 2>&1
 c="$(calls)"
-assert_contains "$c" "tmux new-session -s kkp" "up runs inside tmux"
+assert_contains "$c" "tmux -u new-session -s kkp" "up runs inside tmux in UTF-8 mode (-u)"
+assert_contains "$c" "LANG=C.UTF-8" "a UTF-8 locale is forced (servers often have none, which turns emoji into underscores)"
+assert_contains "$c" "LC_ALL=C.UTF-8" "LC_ALL too"
 assert_contains "$c" "./kkp-local.sh up" "up command passed through"
 assert_contains "$c" "|-t|" "ssh -t for the sudo prompt"
 reset; remote_run kkp-box status >/dev/null 2>&1
@@ -120,7 +122,7 @@ assert_contains "$(calls)" "./kkp-local.sh status" "status passed through"
 reset; remote_run kkp-box prereqs check >/dev/null 2>&1
 assert_eq "0" "$(calls | grep -c tmux)" "prereqs check is a short command"
 reset; remote_run kkp-box prereqs install >/dev/null 2>&1
-assert_contains "$(calls)" "tmux new-session" "prereqs install runs in tmux"
+assert_contains "$(calls)" "tmux -u new-session" "prereqs install runs in tmux"
 
 # C2: --delete never runs into a directory that is not ours
 reset
@@ -144,7 +146,8 @@ assert_contains "$out" "attach" "message points at attach"
 reset
 HOST_TMUX_RC=1 remote_run kkp-box prereqs install >/dev/null 2>&1; rc=$?
 assert_eq "0" "$rc" "no tmux on the host: still runs (plain ssh -t)"
-assert_eq "0" "$(calls | grep -c 'tmux new-session')" "no tmux session without tmux"
+assert_eq "0" "$(calls | grep -c 'tmux -u new-session')" "no tmux session without tmux"
+assert_contains "$(calls)" "LANG=C.UTF-8" "the foreground fallback also forces a UTF-8 locale"
 assert_contains "$(calls)" "./kkp-local.sh prereqs install" "install command still runs"
 reset
 HOST_RSYNC_RC=1 remote_run kkp-box status >/dev/null 2>&1; rc=$?
@@ -162,7 +165,7 @@ echo "VERSION=v2.31.4" >"$ROOT/config.env"
 
 # --- attach, kubectl, fetch
 reset; remote_run kkp-box attach >/dev/null 2>&1
-assert_contains "$(calls)" "tmux attach -t kkp" "attach"
+assert_contains "$(calls)" "tmux -u attach -t kkp" "attach in UTF-8 mode"
 assert_eq "0" "$(calls | grep -c rsync)" "attach does not sync"
 reset; remote_run kkp-box kubectl get pods -A >/dev/null 2>&1
 assert_contains "$(calls)" "kubectl --kubeconfig ./kkp-local-kubeconfig get pods -A" "kubectl runs on the host with its seed kubeconfig"

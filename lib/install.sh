@@ -73,7 +73,7 @@ deploy_master() {
     done
   fi
   echodate "Running kubermatic-installer deploy kubermatic-master."
-  KUBECONFIG="$kubeconfig" "$installer" deploy kubermatic-master \
+  KUBECONFIG="$kubeconfig" retry_transient "deploy kubermatic-master" "$installer" deploy kubermatic-master \
     --charts-directory "$charts" \
     --config "${rendered}/kubermatic.yaml" \
     --helm-values "${rendered}/helm-values.yaml" \

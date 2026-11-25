@@ -109,6 +109,13 @@ Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
 `/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a reboot (or WSL restart) run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
+## Retries
+The installer steps (`deploy kubermatic-master`, `seed-mla`, `usercluster-mla`) are retried when
+they fail with a network error (chart download timeouts, connection resets, DNS, registry rate
+limits or 5xx). Real errors (bad values, rendering failures) are not retried. Releases that
+already succeeded are skipped on a retry. `INSTALL_RETRIES` (default 3) and `INSTALL_RETRY_SLEEP`
+(default 15 s, times the attempt number) tune it; `INSTALL_RETRIES=1` disables retrying.
+
 ## Machine tuning
 ```
 KIND_CPUS=8                              # cap the node's and worker's CPU (podman update --cpus)

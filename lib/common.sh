@@ -46,3 +46,40 @@ hand_back_ownership() {
   done
   return 0
 }
+
+# is_transient_error <logfile>: the output looks like network trouble (worth retrying),
+# not like a real chart/config error (which would fail the same way every time).
+is_transient_error() {
+  grep -qiE 'context deadline exceeded|Client\.Timeout|i/o timeout|connection reset|connection refused|TLS handshake timeout|no such host|server misbehaving|unexpected EOF|temporary failure|toomanyrequests|HTTP status 5[0-9][0-9]|Service Unavailable|cannot be reached' "$1"
+}
+
+# retry_transient <label> <command...>: runs the command (output streams through), retrying
+# when it failed with a transient network error. INSTALL_RETRIES attempts in total
+# (default 3), INSTALL_RETRY_SLEEP seconds (default 15) times the attempt number between them.
+retry_transient() {
+  local label="$1" max="${INSTALL_RETRIES:-3}" attempt=1 rc log wait errexit=0
+  shift
+  log="$(mktemp)"
+  [[ $- == *e* ]] && errexit=1
+  while :; do
+    # the command's own status, whatever pipefail/errexit say about the pipeline
+    set +e
+    "$@" 2>&1 | tee "$log"
+    rc="${PIPESTATUS[0]}"
+    [ "$errexit" = 1 ] && set -e
+    [ "$rc" -ne 0 ] || break
+    if ! is_transient_error "$log"; then
+      break
+    fi
+    if [ "$attempt" -ge "$max" ]; then
+      echodate "Error: ${label} failed with a network error on all ${max} attempts; giving up."
+      break
+    fi
+    wait=$(( ${INSTALL_RETRY_SLEEP:-15} * attempt ))
+    attempt=$((attempt + 1))
+    echodate "Transient network error in ${label}; retrying (attempt ${attempt}/${max}) in ${wait}s."
+    sleep "$wait"
+  done
+  rm -f "$log"
+  return "$rc"
+}

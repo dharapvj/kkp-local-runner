@@ -14,7 +14,7 @@ _deploy_mla_stack() {
     done
   fi
   echodate "Running kubermatic-installer deploy ${stack} (this takes several minutes)."
-  KUBECONFIG="$kubeconfig" "$installer" deploy "$stack" \
+  KUBECONFIG="$kubeconfig" retry_transient "deploy ${stack}" "$installer" deploy "$stack" \
     --charts-directory "$charts" \
     --config "${rendered}/kubermatic.yaml" \
     --helm-values "${rendered}/helm-values.yaml" \

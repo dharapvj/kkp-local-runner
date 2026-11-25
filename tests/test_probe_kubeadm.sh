@@ -1,7 +1,4 @@
 #! /bin/bash
-
-set -e
-
 # shellcheck disable=SC2016
 source "$(dirname "$0")/lib.sh"
 root="$(cd "$(dirname "$0")/.." && pwd)"

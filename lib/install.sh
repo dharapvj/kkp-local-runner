@@ -35,15 +35,23 @@ gateway_service_fqdn() {
   echo "${name}.${GATEWAY_NAMESPACE}.svc.cluster.local"
 }
 
+# kubectl_quiet <kubeconfig> <args...>: kubectl with output discarded, so a
+# wrapping `retry` can still print its own failure message.
+kubectl_quiet() {
+  local kubeconfig="$1"
+  shift
+  kubectl --kubeconfig "$kubeconfig" "$@" >/dev/null 2>&1
+}
+
 # install_issuers_when_ready <kubeconfig> <rendered_dir>: waits for cert-manager,
 # then applies the CA issuers. The installer blocks at Gateway readiness until
 # ca-issuer exists (docs/spike-gateway.md), so run this in the background
 # alongside deploy_master.
 install_issuers_when_ready() {
   local kubeconfig="$1" rendered="$2"
-  retry 180 kubectl --kubeconfig "$kubeconfig" get crd clusterissuers.cert-manager.io >/dev/null 2>&1 || return 1
-  retry 60 kubectl --kubeconfig "$kubeconfig" wait --for=condition=Available \
-    deploy/cert-manager-webhook -n cert-manager --timeout=10s >/dev/null 2>&1 || return 1
+  retry 180 kubectl_quiet "$kubeconfig" get crd clusterissuers.cert-manager.io || return 1
+  retry 60 kubectl_quiet "$kubeconfig" wait --for=condition=Available \
+    deploy/cert-manager-webhook -n cert-manager --timeout=10s || return 1
   echodate "Applying CA issuers."
   retry 30 kubectl --kubeconfig "$kubeconfig" apply -f "${rendered}/ca-issuer.yaml" || return 1
   retry 30 kubectl --kubeconfig "$kubeconfig" wait --for=condition=Ready \

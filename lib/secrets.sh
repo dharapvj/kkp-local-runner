@@ -11,7 +11,8 @@ load_secrets() {
     echo "Error: ${file} not found; copy secrets/secrets.env.example to it and fill it in." >&2
     return 1
   fi
-  if grep -q 'CHANGEME' "$file"; then
+  # only uncommented assignments count; the example's header comment mentions the word
+  if grep -qE '^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*=.*CHANGEME' "$file"; then
     echo "Error: ${file} still contains CHANGEME placeholders." >&2
     return 1
   fi

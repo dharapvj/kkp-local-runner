@@ -33,6 +33,10 @@ assert_eq "static: yes" "$(cat "$tmp/o/b.yaml")" "plain files copied"
 unset HASH
 assert_fail "unset secret fails" render_templates "$tmp/t" "$tmp/o2"
 
+# --- C1: a user filling in only the assignments (comment keeps the word) loads
+sed "s/='CHANGEME'/='x'/" secrets/secrets.env.example >"$tmp/user.env"
+assert_ok "example filled by hand loads despite CHANGEME in comment" load_secrets "$tmp/user.env"
+
 # --- shipped templates render cleanly with the example secrets
 sed "s/CHANGEME/x/" secrets/secrets.env.example >"$tmp/ex.env"
 assert_ok "example secrets load" load_secrets "$tmp/ex.env"

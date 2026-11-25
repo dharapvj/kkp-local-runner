@@ -31,5 +31,22 @@ assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "up without secrets exits
 assert_contains "$out" "secrets" "up without secrets mentions secrets"
 assert_eq "0" "$(find "$stubs" -name "*.called" | wc -l)" "kind/podman never invoked before checks pass"
 
+# I1: environment wins over config.env
+cfg="$(mktemp)"; printf 'VERSION=bogus\nRECREATE_CLUSTER=true\n' >"$cfg"
+out="$(VERSION=v2.31.4 KKP_CONFIG_FILE="$cfg" KKP_SECRETS_FILE=/nonexistent/secrets.env run up)"
+assert_contains "$out" "secrets" "env VERSION overrides config.env VERSION"
+rm -f "$cfg"
+
+# I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path
+printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"
+chmod +x "$stubs/sudo"
+(unset KKP_SKIP_SUDO; PATH="$stubs:$PATH" bash "$cli" up >/dev/null 2>&1)
+if [ "$(id -u)" -ne 0 ]; then
+  args="$(cat "$stubs/sudo.args" 2>/dev/null)"
+  assert_contains "$args" "PATH=" "sudo re-exec passes PATH"
+  assert_contains "$args" "HOME=/root" "sudo re-exec uses root HOME"
+  assert_contains "$args" "${root}/kkp-local.sh" "sudo re-exec uses absolute script path"
+fi
+
 rm -rf "$stubs"
 finish

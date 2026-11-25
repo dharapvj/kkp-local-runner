@@ -29,10 +29,16 @@ usage() {
 [ $# -eq 1 ] || usage
 case "$1" in up | down | status) ;; *) usage ;; esac
 
+# config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER; do
+    if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
+  done)"
   set -a
   # shellcheck disable=SC1090
   source "$CONFIG_FILE"
+  # shellcheck disable=SC1090
+  source <(printf '%s' "$env_overrides")
   set +a
 fi
 RECREATE_CLUSTER="${RECREATE_CLUSTER:-true}"
@@ -41,16 +47,20 @@ RECREATE_CLUSTER="${RECREATE_CLUSTER:-true}"
 # user namespace; see the old kind-install/HANDOFF.md). KKP_SKIP_SUDO is for tests.
 if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ]; then
   echo "Re-executing as root (rootful podman needed)."
-  exec sudo -E "$0" "$@"
+  # sudo's secure_path would drop user-local tool dirs, so pass PATH explicitly;
+  # HOME=/root keeps helm/kind state out of the invoking user's home.
+  exec sudo -E env PATH="$PATH" HOME=/root "${ROOT}/kkp-local.sh" "$@"
 fi
+# Every kubectl call below passes --kubeconfig explicitly.
+unset KUBECONFIG
 
-hand_back_kubeconfig() {
-  if [ -n "${SUDO_USER:-}" ] && [ -f "$KUBECONFIG_FILE" ]; then
-    chown "$SUDO_USER" "$KUBECONFIG_FILE"
-  fi
+hand_back_files() {
+  hand_back_ownership "${SUDO_USER:-}" "$KUBECONFIG_FILE" "$RENDERED_DIR" "$CACHE_DIR"
 }
 
 cmd_up() {
+  # also on failure: the user needs the kubeconfig to debug a half-installed cluster
+  trap hand_back_files EXIT
   preflight_config
   preflight_secrets "$ROOT" "$SECRETS_FILE"
   KKP_DOMAIN="$(detect_domain)"
@@ -71,17 +81,19 @@ cmd_up() {
 
   # The installer blocks at Gateway readiness until the CA issuer exists.
   install_issuers_when_ready "$KUBECONFIG_FILE" "$RENDERED_DIR" &
-  local issuer_pid=$!
+  ISSUER_PID=$!
+  trap 'kill "$ISSUER_PID" 2>/dev/null || true; hand_back_files' EXIT
   if ! deploy_master "${kkp_dir}/kubermatic-installer" "${kkp_dir}/charts" "$KUBECONFIG_FILE" "$RENDERED_DIR"; then
-    kill "$issuer_pid" 2>/dev/null || true
     return 1
   fi
-  wait "$issuer_pid"
+  if ! wait "$ISSUER_PID"; then
+    echodate "Error: CA issuer setup failed (see messages above); the Gateway certificate cannot be issued."
+    return 1
+  fi
 
   patch_coredns_for_domain "$KUBECONFIG_FILE" "$KKP_DOMAIN"
   apply_seed "${kkp_dir}/kubermatic-installer" "$KUBECONFIG_FILE" "$RENDERED_DIR"
   wait_seed_healthy "$KUBECONFIG_FILE" 10m
-  hand_back_kubeconfig
 
   cat <<EOT
 

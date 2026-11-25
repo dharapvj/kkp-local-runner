@@ -1,0 +1,66 @@
+{{#IF SEED_MLA}}
+iap:
+  oidc_issuer_url: https://__KKP_DOMAIN__/dex
+  certIssuer:
+    name: ca-issuer
+    kind: ClusterIssuer
+  # dex's CA, mounted so oauth2-proxy trusts it (Secret created by lib/mla.sh)
+  customProviderCA:
+    secretName: iap-ca
+    secretKey: ca.crt
+  deployments:
+    grafana:
+      name: grafana
+      replicas: 1
+      client_id: grafana
+      client_secret: __SECRET_DEX_IAP_GRAFANA_SECRET__
+      encryption_key: __SECRET_IAP_COOKIE_SECRET__
+      config:
+        approval_prompt: none
+        scope: "groups openid email"
+        email_domains:
+          - "*"
+        skip_auth_regex:
+          - "/api/health"
+        pass_user_headers: true
+      upstream_service: grafana.monitoring.svc.cluster.local
+      upstream_port: 3000
+      ingress:
+        host: "grafana.__KKP_DOMAIN__"
+    alertmanager:
+      name: alertmanager
+      replicas: 1
+      client_id: alertmanager
+      client_secret: __SECRET_DEX_IAP_ALERTMANAGER_SECRET__
+      encryption_key: __SECRET_IAP_COOKIE_SECRET__
+      config:
+        approval_prompt: none
+        scope: "groups openid email"
+        email_domains:
+          - "*"
+        skip_auth_regex:
+          - "/-/healthy"
+        pass_user_headers: true
+      upstream_service: alertmanager.monitoring.svc.cluster.local
+      upstream_port: 9093
+      ingress:
+        host: "alertmanager.__KKP_DOMAIN__"
+    prometheus:
+      name: prometheus
+      replicas: 1
+      client_id: prometheus
+      client_secret: __SECRET_DEX_IAP_PROMETHEUS_SECRET__
+      encryption_key: __SECRET_IAP_COOKIE_SECRET__
+      config:
+        approval_prompt: none
+        scope: "groups openid email"
+        email_domains:
+          - "*"
+        skip_auth_regex:
+          - "/-/healthy"
+        pass_user_headers: true
+      upstream_service: prometheus.monitoring.svc.cluster.local
+      upstream_port: 9090
+      ingress:
+        host: "prometheus.__KKP_DOMAIN__"
+{{/IF}}

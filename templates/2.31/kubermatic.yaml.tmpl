@@ -35,6 +35,9 @@ spec:
   featureGates:
     OIDCKubeCfgEndpoint: true
     OpenIDAuthPlugin: true
+{{#IF USERCLUSTER_MLA}}
+    UserClusterMLA: true
+{{/IF}}
   auth:
     clientID: kubermatic
     clientSecret: __SECRET_DEX_KUBERMATIC_CLIENT_SECRET__

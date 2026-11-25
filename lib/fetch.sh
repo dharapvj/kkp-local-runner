@@ -17,6 +17,12 @@ classify_version() {
   fi
 }
 
+# prune_dangling_symlinks <dir>: the charts' test/*.sh symlink into the source
+# repo's hack/ dir, which is not in the image; helm's dependency step chokes on them.
+prune_dangling_symlinks() {
+  find "$1" -xtype l -delete
+}
+
 # fetch_kkp <version> <cache_dir>: prints <cache_dir>/<version>, containing
 # kubermatic-installer and charts/. A cached result is reused untouched.
 fetch_kkp() {
@@ -29,6 +35,7 @@ fetch_kkp() {
 
   dest="${cache}/${version}"
   if [ -x "${dest}/kubermatic-installer" ] && [ -d "${dest}/charts" ]; then
+    prune_dangling_symlinks "${dest}/charts"
     echo "$dest"
     return 0
   fi
@@ -45,6 +52,7 @@ fetch_kkp() {
     && podman cp "${container}:/opt/charts" "${tmp}/charts" >/dev/null 2>&1; then
     podman rm "$container" >/dev/null 2>&1
     chmod +x "${tmp}/kubermatic-installer"
+    prune_dangling_symlinks "${tmp}/charts"
     mv "$tmp" "$dest"
     echo "$dest"
     return 0

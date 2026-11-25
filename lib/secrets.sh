@@ -46,9 +46,28 @@ check_required_secrets() {
   return "$rc"
 }
 
+# apply_conditionals <text>: drops lines between `{{#IF NAME}}` and `{{/IF}}`
+# unless $NAME is "true", and removes the directive lines. Blocks do not nest.
+apply_conditionals() {
+  local skip=0 line name
+  while IFS= read -r line; do
+    if [[ $line =~ ^[[:space:]]*\{\{#IF[[:space:]]+([A-Z0-9_]+)\}\}[[:space:]]*$ ]]; then
+      name="${BASH_REMATCH[1]}"
+      [ "${!name:-false}" = true ] || skip=1
+      continue
+    fi
+    if [[ $line =~ ^[[:space:]]*\{\{/IF\}\}[[:space:]]*$ ]]; then
+      skip=0
+      continue
+    fi
+    [ "$skip" = 1 ] || printf '%s\n' "$line"
+  done <<<"$1"
+}
+
 # render_templates <tmpl_dir> <out_dir>: *.tmpl files are rendered (suffix
 # dropped), other files copied. __KKP_DOMAIN__ comes from $KKP_DOMAIN and
-# __SECRET_<NAME>__ from $<NAME>. Fails if a referenced variable is unset or a
+# __SECRET_<NAME>__ from $<NAME>. {{#IF NAME}}...{{/IF}} line blocks are kept
+# only when $NAME is true (see apply_conditionals). Fails if a referenced variable is unset or a
 # __TOKEN__ remains.
 render_templates() {
   local tmpl_dir="$1" out_dir="$2" f name content token var
@@ -60,7 +79,7 @@ render_templates() {
       *.tmpl) ;;
       *) cp "$f" "${out_dir}/${name}"; continue ;;
     esac
-    content="$(cat "$f")"
+    content="$(apply_conditionals "$(cat "$f")")"
     while read -r token; do
       [ -n "$token" ] || continue
       if [ "$token" = "__KKP_DOMAIN__" ]; then

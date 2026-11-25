@@ -20,3 +20,7 @@ spec:
       location: "Local kind (bring your own nodes)"
       spec:
         bringyourown: {}
+{{#IF USERCLUSTER_MLA}}
+  mla:
+    userClusterMLAEnabled: true
+{{/IF}}

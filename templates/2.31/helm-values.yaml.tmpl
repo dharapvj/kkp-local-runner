@@ -77,3 +77,32 @@ dex:
           - https://__KKP_DOMAIN__/api/v1/kubeconfig
           - https://__KKP_DOMAIN__/api/v2/kubeconfig/secret
           - https://__KKP_DOMAIN__/api/v2/dashboard/login
+{{#IF SEED_MLA}}
+      - id: grafana
+        name: Grafana
+        secret: __SECRET_DEX_IAP_GRAFANA_SECRET__
+        RedirectURIs:
+          - https://grafana.__KKP_DOMAIN__/oauth2/callback
+      - id: alertmanager
+        name: AlertManager
+        secret: __SECRET_DEX_IAP_ALERTMANAGER_SECRET__
+        RedirectURIs:
+          - https://alertmanager.__KKP_DOMAIN__/oauth2/callback
+      - id: prometheus
+        name: Prometheus
+        secret: __SECRET_DEX_IAP_PROMETHEUS_SECRET__
+        RedirectURIs:
+          - https://prometheus.__KKP_DOMAIN__/oauth2/callback
+{{/IF}}
+{{#IF USERCLUSTER_MLA}}
+      - id: grafana_user_self
+        name: Grafana (user clusters)
+        secret: __SECRET_DEX_IAP_GRAFANA_USER_SECRET__
+        RedirectURIs:
+          - https://grafana-user.__KKP_DOMAIN__/oauth2/callback
+      - id: alertmanager_user_self
+        name: AlertManager (user clusters)
+        secret: __SECRET_DEX_IAP_ALERTMANAGER_USER_SECRET__
+        RedirectURIs:
+          - https://alertmanager-user.__KKP_DOMAIN__/oauth2/callback
+{{/IF}}

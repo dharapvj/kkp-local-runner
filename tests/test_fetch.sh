@@ -17,4 +17,12 @@ assert_eq "" "$(ls -A "$cache")" "failed fetch leaves cache empty"
 assert_fail "nonexistent sha fails" fetch_kkp 0000000000000000000000000000000000000000 "$cache"
 assert_eq "" "$(ls -A "$cache")" "failed image fetch leaves cache empty"
 rm -rf "$cache"
+
+# dangling symlinks (the charts' test/*.sh point at the repo's hack/) break helm's dependency step
+d="$(mktemp -d)"; mkdir -p "$d/c/test"
+ln -s ../../../hack/test.sh "$d/c/test/test.sh"; echo ok >"$d/c/real.txt"; ln -s real.txt "$d/c/good-link"
+prune_dangling_symlinks "$d/c"
+assert_eq "0" "$(find "$d/c" -xtype l | wc -l)" "dangling symlinks removed"
+assert_eq "ok" "$(cat "$d/c/good-link")" "valid symlinks kept"
+rm -rf "$d"
 finish

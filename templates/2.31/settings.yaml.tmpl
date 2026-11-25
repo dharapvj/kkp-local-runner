@@ -1,0 +1,35 @@
+apiVersion: kubermatic.k8c.io/v1
+kind: KubermaticSetting
+metadata:
+  name: globalsettings
+spec:
+  defaultNodeCount: 1
+  customLinks:
+{{#IF SEED_MLA}}
+    - icon: ""
+      label: Grafana (seed)
+      location: default
+      url: https://grafana.__KKP_DOMAIN__
+    - icon: ""
+      label: Prometheus (seed)
+      location: default
+      url: https://prometheus.__KKP_DOMAIN__
+    - icon: ""
+      label: Alertmanager (seed)
+      location: default
+      url: https://alertmanager.__KKP_DOMAIN__
+{{/IF}}
+{{#IF USERCLUSTER_MLA}}
+    - icon: ""
+      label: Grafana (user clusters)
+      location: default
+      url: https://grafana-user.__KKP_DOMAIN__
+    - icon: ""
+      label: Alertmanager (user clusters)
+      location: default
+      url: https://alertmanager-user.__KKP_DOMAIN__
+{{/IF}}
+    - icon: ""
+      label: Documentation
+      location: default
+      url: https://docs.kubermatic.com/kubermatic/main/

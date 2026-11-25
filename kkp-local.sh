@@ -9,7 +9,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install preflight; do
+for lib in common guard fetch registry kind domain secrets install mla preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -58,6 +58,9 @@ if [ -f "$CONFIG_FILE" ]; then
   set +a
 fi
 RECREATE_CLUSTER="${RECREATE_CLUSTER:-true}"
+SEED_MLA="${SEED_MLA:-false}"
+USERCLUSTER_MLA="${USERCLUSTER_MLA:-false}"
+USERCLUSTER="${USERCLUSTER:-}"
 
 # Rootful podman is required (cilium in user clusters needs the host's initial
 # user namespace; see the old kind-install/HANDOFF.md). KKP_SKIP_SUDO is for tests.
@@ -115,6 +118,19 @@ cmd_up() {
   patch_coredns_for_domain "$KUBECONFIG_FILE" "$KKP_DOMAIN"
   apply_seed "${kkp_dir}/kubermatic-installer" "$KUBECONFIG_FILE" "$RENDERED_DIR"
   wait_seed_healthy "$KUBECONFIG_FILE" 10m
+
+  local installer="${kkp_dir}/kubermatic-installer" charts="${kkp_dir}/charts"
+  if [ "$SEED_MLA" = true ]; then
+    ensure_iap_ca_secret "$KUBECONFIG_FILE" monitoring
+    deploy_seed_mla "$installer" "$charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"
+  fi
+  if [ "$USERCLUSTER_MLA" = true ]; then
+    ensure_iap_ca_secret "$KUBECONFIG_FILE" mla
+    deploy_usercluster_mla "$installer" "$charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"
+  fi
+  if [ "$SEED_MLA" = true ] || [ "$USERCLUSTER_MLA" = true ]; then
+    kubectl --kubeconfig "$KUBECONFIG_FILE" apply -f "${RENDERED_DIR}/settings.yaml"
+  fi
 
   cat <<EOT
 

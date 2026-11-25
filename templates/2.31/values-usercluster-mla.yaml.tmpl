@@ -1,0 +1,48 @@
+{{#IF USERCLUSTER_MLA}}
+iap:
+  oidc_issuer_url: https://__KKP_DOMAIN__/dex
+  certIssuer:
+    name: ca-issuer
+    kind: ClusterIssuer
+  # dex's CA, mounted so oauth2-proxy trusts it (Secret created by lib/mla.sh)
+  customProviderCA:
+    secretName: iap-ca
+    secretKey: ca.crt
+  deployments:
+    grafana:
+      name: grafana
+      replicas: 1
+      client_id: grafana_user_self
+      client_secret: __SECRET_DEX_IAP_GRAFANA_USER_SECRET__
+      encryption_key: __SECRET_IAP_COOKIE_SECRET__
+      config:
+        approval_prompt: none
+        scope: "groups openid email"
+        email_domains:
+          - "*"
+        skip_auth_regex:
+          - "/api/health"
+        pass_user_headers: true
+      upstream_service: grafana.mla.svc.cluster.local
+      upstream_port: 80
+      ingress:
+        host: "grafana-user.__KKP_DOMAIN__"
+    alertmanager:
+      name: alertmanager
+      replicas: 1
+      client_id: alertmanager_user_self
+      client_secret: __SECRET_DEX_IAP_ALERTMANAGER_USER_SECRET__
+      encryption_key: __SECRET_IAP_COOKIE_SECRET__
+      config:
+        approval_prompt: none
+        scope: "groups openid email"
+        email_domains:
+          - "*"
+        skip_auth_regex:
+          - "/ready"
+        pass_user_headers: true
+      upstream_service: alertmanager-proxy.mla.svc.cluster.local
+      upstream_port: 8080
+      ingress:
+        host: "alertmanager-user.__KKP_DOMAIN__"
+{{/IF}}

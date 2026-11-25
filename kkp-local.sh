@@ -9,7 +9,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -93,6 +93,9 @@ cmd_up() {
   ensure_registry_mirrors
   local kkp_dir
   kkp_dir="$(fetch_kkp "$VERSION" "$CACHE_DIR")"
+  if [ "$RECREATE_CLUSTER" != false ]; then
+    teardown_user_clusters
+  fi
   create_kind_cluster "$KIND_CLUSTER_NAME" "$KUBECONFIG_FILE" "$RECREATE_CLUSTER"
 
   rm -rf "$RENDERED_DIR"
@@ -119,18 +122,7 @@ cmd_up() {
   apply_seed "${kkp_dir}/kubermatic-installer" "$KUBECONFIG_FILE" "$RENDERED_DIR"
   wait_seed_healthy "$KUBECONFIG_FILE" 10m
 
-  local installer="${kkp_dir}/kubermatic-installer" charts="${kkp_dir}/charts"
-  if [ "$SEED_MLA" = true ]; then
-    ensure_iap_ca_secret "$KUBECONFIG_FILE" monitoring
-    deploy_seed_mla "$installer" "$charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"
-  fi
-  if [ "$USERCLUSTER_MLA" = true ]; then
-    ensure_iap_ca_secret "$KUBECONFIG_FILE" mla
-    deploy_usercluster_mla "$installer" "$charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"
-  fi
-  if [ "$SEED_MLA" = true ] || [ "$USERCLUSTER_MLA" = true ]; then
-    kubectl --kubeconfig "$KUBECONFIG_FILE" apply -f "${RENDERED_DIR}/settings.yaml"
-  fi
+  install_optional_parts "${kkp_dir}/kubermatic-installer" "${kkp_dir}/charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"
 
   cat <<EOT
 
@@ -139,12 +131,16 @@ KKP ${VERSION} is up.
   Login     : ${DASHBOARD_LOGIN_EMAIL} / the password you hashed into secrets.env
   Kubeconfig: ${KUBECONFIG_FILE}
 EOT
+  if [ -n "$USERCLUSTER" ]; then
+    echo "  User cluster '${USERCLUSTER}': kubectl --kubeconfig ${ROOT}/${USERCLUSTER}-admin.kubeconfig get nodes"
+  fi
 }
 
 cmd_down() {
   export KIND_EXPERIMENTAL_PROVIDER=podman
+  teardown_user_clusters
   delete_kind_cluster "$KIND_CLUSTER_NAME"
-  rm -rf "$KUBECONFIG_FILE" "$RENDERED_DIR"
+  rm -rf "$KUBECONFIG_FILE" "$RENDERED_DIR" "${ROOT}"/*-admin.kubeconfig
   echodate "Cluster removed. Registry mirrors are kept (remove with: podman rm -f kind-registry-{docker,quay,registryk8s,ghcr})."
 }
 

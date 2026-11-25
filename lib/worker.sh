@@ -216,3 +216,19 @@ usercluster_join() {
   echodate "Joining ${w}."
   podman exec "$w" bash -c "$join_cmd"
 }
+
+# teardown_user_clusters: removes every worker container (+ volume) and stops every
+# tunnel this tool knows about; used by `down` and before the kind cluster is
+# recreated, so nothing is orphaned.
+teardown_user_clusters() {
+  local c name d
+  for c in $(podman ps -a --filter name=kkp-worker- --format '{{.Names}}' 2>/dev/null); do
+    name="${c#kkp-worker-}"
+    echodate "Removing worker ${c}."
+    worker_remove "$name"
+  done
+  for d in "${KKP_STATE_DIR:-/tmp/kkp-local-tunnels}"/*/; do
+    [ -d "$d" ] || continue
+    tunnels_stop "" "$(basename "$d")"
+  done
+}

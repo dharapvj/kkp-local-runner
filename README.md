@@ -4,9 +4,10 @@ KKP 2.31+ on local kind (rootful podman, WSL2), installed with
 `kubermatic-installer deploy`. No ArgoCD, nothing compiled locally: the
 installer and charts come from `quay.io/kubermatic/kubermatic:<tag-or-sha>`.
 
-Phase 1: one cluster acting as master+seed, no user clusters. See
-[docs/design.md](docs/design.md); later phases (second seed, bringyourown user
-clusters) are listed at the end of the plan in `docs/superpowers/plans/`.
+One cluster acting as master+seed (phase 1), plus optional seed/user-cluster MLA
+and an optional bringyourown user cluster (phase 2). See
+[docs/design.md](docs/design.md) and [docs/design-phase2.md](docs/design-phase2.md);
+a second seed is the next phase.
 
 ## Prerequisites
 - `kind`, `helm`, `kubectl`, `podman`, `curl`, run from a **real terminal**
@@ -37,6 +38,37 @@ Dashboard: `https://kkp.<WSL-eth0-IP>.nip.io` (override with `DOMAIN` in
 Re-run `up` with `RECREATE_CLUSTER=false` to reuse the existing cluster.
 The 4 pull-through registry mirrors (`kind-registry-*`) persist across `down`;
 remove them with `podman rm -f kind-registry-{docker,quay,registryk8s,ghcr}`.
+
+## Optional features (all default off)
+Set in `config.env` (or the environment, which wins):
+```
+SEED_MLA=true              # kubermatic-installer deploy seed-mla (prometheus, alertmanager, grafana, loki, alloy, IAP, ...)
+USERCLUSTER_MLA=true       # kubermatic-installer deploy usercluster-mla (cortex, loki, grafana, minio, IAP, ...)
+USERCLUSTER=kkp-demo       # `up` also creates and joins a bringyourown user cluster with this name
+USERCLUSTER_K8S_VERSION=   # optional; default: newest offered patch of the kind node's kubelet minor
+```
+Either MLA switch needs the six commented IAP keys in `secrets/secrets.env`
+filled in (`up` names any that are missing). UIs: `grafana.`, `prometheus.`,
+`alertmanager.`, `grafana-user.`, `alertmanager-user.` plus the domain, all behind
+dex via IAP. Footprint and tuning: [docs/memory-budget.md](docs/memory-budget.md)
+(full stack plus base is about 4.5 GB working set; `up` warns, never refuses,
+when memory looks short).
+
+Not included: velero and metrics-server (no installer command deploys them).
+
+## User clusters
+```
+./kkp-local.sh usercluster create <name>      # Project + owner binding + Cluster, waits for Running
+./kkp-local.sh usercluster join <name>        # worker container, kubeadm join, tunnels
+./kkp-local.sh usercluster tunnels <name> start|stop|status
+./kkp-local.sh usercluster delete <name>      # worker, tunnels, Cluster (the Project stays)
+kubectl --kubeconfig ./<name>-admin.kubeconfig get nodes
+```
+The worker's kubelet is the kind node's version, so the cluster version must satisfy
+`kubelet minor <= cluster minor <= kubelet minor + 3` (checked before anything is created).
+Joining needs rootful podman, `/sys/fs/bpf` mounted and unlimited memlock (cilium eBPF).
+Tunnels (apiserver, konnectivity) last for the session; after a WSL restart run
+`usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
 ## Customizing
 - **Defaults** live in `templates/2.31/` (committed, so no real secrets there):

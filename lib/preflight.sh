@@ -27,25 +27,11 @@ preflight_secrets() {
   check_required_secrets
 }
 
-# preflight_host: required binaries (fatal) and host tuning (warnings with the
-# exact fix, see the old kind-install/HANDOFF.md).
+# preflight_host: the shared prerequisite checks (lib/prereqs.sh); a FAIL stops `up`,
+# WARNs are shown and the run continues.
 preflight_host() {
-  require_bins kind helm kubectl podman curl || return 1
-  if ! mountpoint -q /sys/fs/bpf 2>/dev/null; then
-    echodate "WARNING: /sys/fs/bpf is not mounted; fix: sudo mount -t bpf bpf /sys/fs/bpf"
-  fi
-  local switches=""
-  if [ "${SEED_MLA:-false}" = true ]; then switches+="SEED_MLA "; fi
-  if [ "${USERCLUSTER_MLA:-false}" = true ]; then switches+="USERCLUSTER_MLA "; fi
-  if [ -n "${USERCLUSTER:-}" ]; then switches+="USERCLUSTER "; fi
-  if [ -n "$switches" ] && declare -F memory_warning >/dev/null; then
-    # shellcheck disable=SC2086  # word-splitting the switch list is intended
-    memory_warning "$(memory_available_mb)" "$(memory_needed_mb "$(memory_estimate_mb $switches)")" "${switches% }"
-  fi
-  local pids conf="${KKP_CONTAINERS_CONF:-/etc/containers/containers.conf}"
-  # `|| true`: absent conf files make grep fail, which must not abort `up`.
-  pids="$(grep -hs '^pids_limit' "$conf" "${conf%.conf}.conf.d"/*.conf 2>/dev/null | tail -n1 | tr -dc '0-9' || true)"
-  if [ -z "$pids" ] || [ "$pids" -lt 16384 ]; then
-    echodate "WARNING: podman pids_limit < 16384; fix: set 'pids_limit = 16384' under [containers] in /etc/containers/containers.conf"
-  fi
+  local out rc=0
+  out="$(prereqs_check)" || rc=$?
+  grep -E '^(WARN|FAIL)' <<<"$out" || true
+  return "$rc"
 }

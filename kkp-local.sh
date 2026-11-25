@@ -10,7 +10,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -27,6 +27,7 @@ usage() {
 Usage: $0 {up|down|status}
        $0 usercluster create|join|delete <name>
        $0 usercluster tunnels <name> start|stop|status
+       $0 prereqs check|install [--yes]
 EOT
   exit 1
 }
@@ -44,6 +45,13 @@ case "${1:-}" in
         valid_cluster_name "$3" || exit 1
         case "$4" in start | stop | status) ;; *) usage ;; esac
         ;;
+      *) usage ;;
+    esac
+    ;;
+  prereqs)
+    case "${2:-}" in
+      check) [ $# -eq 2 ] || usage ;;
+      install) { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --yes ]; }; } || usage ;;
       *) usage ;;
     esac
     ;;
@@ -69,7 +77,8 @@ USERCLUSTER="${USERCLUSTER:-}"
 
 # Rootful podman is required (cilium in user clusters needs the host's initial
 # user namespace; see the old kind-install/HANDOFF.md). KKP_SKIP_SUDO is for tests.
-if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ]; then
+# `prereqs check` only reads the system, so it runs as the invoking user.
+if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && ! { [ "$1" = prereqs ] && [ "$2" = check ]; }; then
   echo "Re-executing as root (rootful podman needed)."
   # sudo's secure_path would drop user-local tool dirs, so pass PATH explicitly;
   # HOME=/root keeps helm/kind state out of the invoking user's home.
@@ -193,8 +202,11 @@ cmd_usercluster_delete() {
   usercluster_delete "$KUBECONFIG_FILE" "$1"
 }
 
-if [ "$1" = usercluster ]; then
-  "cmd_usercluster_$2" "${@:3}"
+cmd_prereqs_check() { prereqs_check; }
+cmd_prereqs_install() { echo "cmd_prereqs_install: not implemented" >&2; return 1; }
+
+if [ "$1" = usercluster ] || [ "$1" = prereqs ]; then
+  "cmd_${1}_$2" "${@:3}"
 else
   "cmd_$1"
 fi

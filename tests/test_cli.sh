@@ -86,6 +86,20 @@ assert_eq "0" "$(find "$stubs" -name '*.called' | wc -l)" "no kind/podman call f
 out="$(VERSION=v2.31.4 KIND_CPUS=abc KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
 assert_contains "$out" "KIND_CPUS" "invalid KIND_CPUS rejected in preflight"
 
+# prereqs subcommand: validated, and `check` never asks for sudo
+for args in "prereqs" "prereqs bogus" "prereqs check extra" "prereqs install --nope"; do
+  # shellcheck disable=SC2086
+  out="$(run $args)"; rc=$?
+  assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "'${args}' exits non-zero"
+  assert_contains "$out" "Usage" "'${args}' prints usage"
+done
+printf '#!/bin/sh\necho called >> "%s/sudo.called"\nexit 0\n' "$stubs" >"$stubs/sudo"; chmod +x "$stubs/sudo"
+(unset KKP_SKIP_SUDO; PATH="$stubs:$PATH" bash "$cli" prereqs check >/dev/null 2>&1)
+assert_eq "no" "$([ -f "$stubs/sudo.called" ] && echo yes || echo no)" "prereqs check does not use sudo"
+(unset KKP_SKIP_SUDO; PATH="$stubs:$PATH" bash "$cli" prereqs install --yes >/dev/null 2>&1)
+assert_eq "yes" "$([ -f "$stubs/sudo.called" ] && echo yes || echo no)" "prereqs install does use sudo"
+rm -f "$stubs/sudo.called" "$stubs/sudo"
+
 # I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path
 printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"
 chmod +x "$stubs/sudo"

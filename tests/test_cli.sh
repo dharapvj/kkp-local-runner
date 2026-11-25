@@ -146,7 +146,11 @@ assert_contains "$out" "secrets" "a valid pull secret passes and the run reaches
 # a pull secret with a quay.io entry but no usable user:token must stop the run (not run with an anonymous mirror)
 printf '{"auths":{"quay.io/kubermatic":{"auth":"%s"}}}' "$(printf 'nocolon' | base64 -w0)" >"$ps"; chmod 600 "$ps"
 rm -f "$stubs"/*.called
-out="$(VERSION=v2.31.4 EDITION=ee KKP_PULL_SECRET_FILE="$ps" KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"; rc=$?
+# (a COMPLETE secrets file, so that without the check the run would go on to touch podman/kind)
+good_secrets="$(mktemp)"
+printf "DASHBOARD_LOGIN_EMAIL=a@b.c\nDEX_STATIC_PASSWORD_HASH=x\nDEX_KUBERMATIC_CLIENT_SECRET=x\nDEX_ISSUER_CLIENT_SECRET=x\nISSUER_COOKIE_KEY=x\nSERVICE_ACCOUNT_KEY=x\n" >"$good_secrets"
+out="$(VERSION=v2.31.4 EDITION=ee DOMAIN=kkp.example.com KKP_PULL_SECRET_FILE="$ps" KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE="$good_secrets" run up)"; rc=$?
+rm -f "$good_secrets"
 assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "unusable credentials stop the run"
 assert_contains "$out" "credentials" "saying so"
 assert_eq "0" "$(find "$stubs" -name '*.called' | wc -l)" "before any kind/podman call"

@@ -29,7 +29,7 @@ echo "Linux version 6.18.58.1-microsoft-standard-WSL2" >"$tmp/wsl"
 good() {
   PATH="$tmp/bin:/usr/bin:/bin" KKP_CGROUP_FS="$tmp/cg" KKP_PROC_SYS="$tmp/proc" KKP_MEMINFO="$tmp/meminfo" \
     KKP_CONTAINERS_CONF="$tmp/containers/containers.conf" KKP_BPFFS_PATH=/proc KKP_DISK_MIN_KB=1 \
-    KKP_PROC_VERSION="$tmp/native" "$@"
+    KKP_PROC_VERSION="$tmp/native" KKP_FAKE_UID=${FAKE_UID:-0} "$@"
 }
 
 out="$(good prereqs_check)"; rc=$?
@@ -67,6 +67,24 @@ stub podman 'case "$1" in --version) echo "podman version 5.0.0" ;; ps) echo kkp
 assert_contains "$(good prereqs_check)" "ok: ports" "our own kind node holding 80/443 is fine"
 stub podman 'case "$1" in --version) echo "podman version 5.0.0" ;; ps) : ;; esac'
 stub ss ': # nothing listening'
+
+# I6: without root our own rootful node is invisible: never a false FAIL
+stub ss 'printf "LISTEN 0 128 0.0.0.0:80 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n"'
+out="$(FAKE_UID=1000 good prereqs_check)"; rc=$?
+assert_eq "0" "$rc" "non-root with busy ports: WARN, not FAIL"
+assert_contains "$out" "WARN: ports" "non-root busy ports is a WARN"
+assert_contains "$out" "as root" "advice says to re-run as root"
+stub sudo 'shift; case "$*" in *"podman ps"*) echo kkp-local-control-plane ;; esac'
+assert_contains "$(FAKE_UID=1000 good prereqs_check)" "ok: ports" "non-root with sudo -n access to podman sees our node"
+rm -f "$tmp/bin/sudo"
+stub ss ': # nothing listening'
+
+# I7: the firewall line is never silently missing
+rm -f "$tmp/bin/ufw"; stub ufw 'echo "ERROR: You need to be root to run this script" >&2; exit 1'
+out="$(FAKE_UID=1000 good prereqs_check)"
+assert_contains "$out" "WARN: firewall" "non-root: ufw status needs root, reported as WARN"
+assert_contains "$out" "sudo ufw status" "advice names the command"
+stub ufw 'echo "Status: inactive"'
 
 # warnings carry the exact fix
 echo 128 >"$tmp/proc/fs/inotify/max_user_instances"

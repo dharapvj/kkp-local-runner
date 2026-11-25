@@ -9,6 +9,9 @@
 KKP_MIN_KIND=v0.29.0
 KKP_MIN_PODMAN=4.9
 
+# the effective uid (KKP_FAKE_UID overrides it for tests)
+_pc_uid() { echo "${KKP_FAKE_UID:-$(id -u)}"; }
+
 _pc_ok() { echo "ok: $1 - $2"; }
 _pc_warn() { echo "WARN: $1 - $2"; }
 _pc_fail() { echo "FAIL: $1 - $2"; return 1; }
@@ -56,7 +59,7 @@ check_cgroup_v2() {
 }
 
 check_ports_free() {
-  local busy
+  local busy own
   if ! command -v ss >/dev/null 2>&1; then
     _pc_ok ports "not checked (ss not installed)"
     return 0
@@ -64,8 +67,18 @@ check_ports_free() {
   busy="$(ss -ltn 2>/dev/null | awk '{print $4}' | grep -E ':(80|443)$' | sed 's/.*://' | sort -u | tr '\n' ' ')"
   if [ -z "$busy" ]; then
     _pc_ok ports "80 and 443 are free"
-  elif [ -n "$(podman ps --filter name=kkp-local-control-plane --format '{{.Names}}' 2>/dev/null)" ]; then
+    return 0
+  fi
+  # our kind node lives in rootful podman: only root (or sudo -n) can see it
+  if [ "$(_pc_uid)" = 0 ]; then
+    own="$(podman ps --filter name=kkp-local-control-plane --format '{{.Names}}' 2>/dev/null)"
+  else
+    own="$(sudo -n podman ps --filter name=kkp-local-control-plane --format '{{.Names}}' 2>/dev/null)" || own=""
+  fi
+  if [ -n "$own" ]; then
     _pc_ok ports "80/443 held by our own kind node"
+  elif [ "$(_pc_uid)" != 0 ]; then
+    _pc_warn ports "port(s) ${busy% } in use; may be this tool's own node, which only root can see: re-run as root (sudo ./kkp-local.sh prereqs check) to tell"
   else
     _pc_fail ports "port(s) ${busy% } already in use by something else; stop it first (the Gateway needs 80 and 443)"
   fi
@@ -144,7 +157,14 @@ check_firewall() {
   local out
   [ "$(detect_platform)" = linux ] || return 0
   command -v ufw >/dev/null 2>&1 || return 0
-  out="$(ufw status 2>/dev/null)" || return 0
+  if [ "$(_pc_uid)" = 0 ]; then
+    out="$(ufw status 2>/dev/null)" || return 0
+  else
+    out="$(sudo -n ufw status 2>/dev/null)" || {
+      _pc_warn firewall "ufw is installed but its status needs root; check: sudo ufw status (80/tcp and 443/tcp must be allowed for other machines)"
+      return 0
+    }
+  fi
   grep -q '^Status: active' <<<"$out" || { _pc_ok firewall "ufw inactive"; return 0; }
   if grep -qE '(^|[^0-9])80(/tcp)? +ALLOW' <<<"$out" && grep -qE '(^|[^0-9])443(/tcp)? +ALLOW' <<<"$out"; then
     _pc_ok firewall "ufw allows 80 and 443"

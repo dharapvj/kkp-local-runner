@@ -6,10 +6,25 @@ source "$(dirname "$0")/../lib/remote.sh"
 
 tmp="$(mktemp -d)"
 stubs="$tmp/stubs"; mkdir -p "$stubs"
-for b in ssh rsync scp; do
+for b in rsync scp; do
   printf '#!/bin/sh\nprintf "%%s" "%s"  >> "%s/calls"\nfor a in "$@"; do printf "|%%s" "$a" >> "%s/calls"; done\necho >> "%s/calls"\n' "$b" "$tmp" "$tmp" "$tmp" >"$stubs/$b"
   chmod +x "$stubs/$b"
 done
+cat >"$stubs/ssh" <<EOT
+#!/bin/sh
+printf "ssh" >> "$tmp/calls"
+for a in "\$@"; do printf "|%s" "\$a" >> "$tmp/calls"; done
+echo >> "$tmp/calls"
+case "\$*" in
+  *"kkp-dir-check"*) exit \${MARKER_RC:-0} ;;
+  *"tmux has-session"*) exit \${HAS_SESSION_RC:-1} ;;
+  *"command -v tmux"*) exit \${HOST_TMUX_RC:-0} ;;
+  *"command -v rsync"*) exit \${HOST_RSYNC_RC:-0} ;;
+  *"tar -C"*) cat >/dev/null ;;
+esac
+exit 0
+EOT
+chmod +x "$stubs/ssh"
 export PATH="$stubs:$PATH"
 calls() { cat "$tmp/calls" 2>/dev/null; }
 reset() { rm -f "$tmp/calls"; }
@@ -28,7 +43,9 @@ for h in "a b" '$(touch x)' ';ls' '-oProxyCommand=x' '' 'a|b' 'a&b'; do
   assert_fail "host '${h}' rejected" valid_remote_host "$h"
 done
 assert_ok "dir ~/x" valid_remote_dir '~/kkp-local-runner'
-for d in '../x' 'a b' '-x' '$(x)' 'a;b' ''; do
+assert_ok "absolute dir with two components" valid_remote_dir /opt/kkp-local-runner
+assert_ok "nested home dir" valid_remote_dir '~/a/b'
+for d in '../x' 'a b' '-x' '$(x)' 'a;b' '' '/' '~' '~/' '.' './' '~root' '~/.' '/etc' '/home' '~-' '~/..' 'relative/dir'; do
   assert_fail "dir '${d}' rejected" valid_remote_dir "$d"
 done
 assert_ok "long: up" remote_is_long up
@@ -36,6 +53,17 @@ assert_ok "long: prereqs install" remote_is_long prereqs install
 assert_ok "long: usercluster create" remote_is_long usercluster create demo
 assert_fail "short: status" remote_is_long status
 assert_fail "short: prereqs check" remote_is_long prereqs check
+
+# I2: ssh options that mean something else to scp are refused; -oPort works everywhere
+reset
+REMOTE_SSH_OPTS="-p 22" remote_run kkp-box status >/dev/null 2>&1; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "-p refused (scp reads it as preserve-times)"
+assert_eq "" "$(calls)" "nothing ran for -p"
+reset
+REMOTE_SSH_OPTS="-oPort=22 -oIdentityFile=~/.ssh/id_ed25519" remote_run kkp-box status >/dev/null 2>&1; rc=$?
+assert_eq "0" "$rc" "-oPort / -oIdentityFile accepted"
+assert_contains "$(calls)" "-oPort=22" "option passed to ssh/scp/rsync"
+assert_contains "$(grep -c example "$(dirname "$0")/../config.env.example" >/dev/null; grep REMOTE_DIR "$(dirname "$0")/../config.env.example")" "'~/kkp-local-runner'" "config example quotes the tilde (I3)"
 
 # --- hostile input never reaches ssh/rsync/scp
 reset
@@ -66,7 +94,7 @@ assert_contains "$c" "kkp-box:" "target host used"
 # --- long vs short commands
 reset; remote_run kkp-box up >/dev/null 2>&1
 c="$(calls)"
-assert_contains "$c" "tmux new-session -A -s kkp" "up runs inside tmux"
+assert_contains "$c" "tmux new-session -s kkp" "up runs inside tmux"
 assert_contains "$c" "./kkp-local.sh up" "up command passed through"
 assert_contains "$c" "|-t|" "ssh -t for the sudo prompt"
 reset; remote_run kkp-box status >/dev/null 2>&1
@@ -76,6 +104,44 @@ reset; remote_run kkp-box prereqs check >/dev/null 2>&1
 assert_eq "0" "$(calls | grep -c tmux)" "prereqs check is a short command"
 reset; remote_run kkp-box prereqs install >/dev/null 2>&1
 assert_contains "$(calls)" "tmux new-session" "prereqs install runs in tmux"
+
+# C2: --delete never runs into a directory that is not ours
+reset
+MARKER_RC=3 remote_run kkp-box status >/dev/null 2>&1; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "non-empty foreign directory refused"
+assert_eq "0" "$(calls | grep -c '^rsync')" "rsync --delete never ran against a foreign directory"
+assert_eq "0" "$(calls | grep -c '^scp')" "no scp either"
+reset; remote_run kkp-box status >/dev/null 2>&1
+assert_contains "$(calls)" "kkp-dir-check" "directory check runs before the sync"
+
+# I4: a running/finished tmux session is never silently reused
+reset
+HAS_SESSION_RC=0 remote_run kkp-box up >/dev/null 2>&1; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "existing tmux session: up refused"
+assert_eq "0" "$(calls | grep -c '^rsync')" "no sync over a running install"
+reset
+out="$(HAS_SESSION_RC=0 remote_run kkp-box up 2>&1)"
+assert_contains "$out" "attach" "message points at attach"
+
+# I5: bootstrap hosts without tmux or rsync
+reset
+HOST_TMUX_RC=1 remote_run kkp-box prereqs install >/dev/null 2>&1; rc=$?
+assert_eq "0" "$rc" "no tmux on the host: still runs (plain ssh -t)"
+assert_eq "0" "$(calls | grep -c 'tmux new-session')" "no tmux session without tmux"
+assert_contains "$(calls)" "./kkp-local.sh prereqs install" "install command still runs"
+reset
+HOST_RSYNC_RC=1 remote_run kkp-box status >/dev/null 2>&1; rc=$?
+assert_eq "0" "$rc" "no rsync on the host: falls back to tar over ssh"
+assert_eq "0" "$(calls | grep -c '^rsync')" "rsync not used"
+assert_contains "$(calls)" "tar -C" "tar stream used"
+
+# I8: custom/ and stale remote config never linger or stay readable
+reset; remote_run kkp-box status >/dev/null 2>&1
+assert_contains "$(calls)" "rm -rf" "stale remote custom/ removed before the copy"
+assert_contains "$(calls)" "chmod -R go-rwx" "custom/ and secrets made private on the host"
+rm -f "$ROOT/config.env"; reset; remote_run kkp-box status >/dev/null 2>&1
+assert_contains "$(calls)" "rm -f" "a config.env deleted locally is removed on the host too"
+echo "VERSION=v2.31.4" >"$ROOT/config.env"
 
 # --- attach, kubectl, fetch
 reset; remote_run kkp-box attach >/dev/null 2>&1

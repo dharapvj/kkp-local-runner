@@ -12,8 +12,14 @@ valid_remote_host() {
   [[ "$1" =~ ^[A-Za-z0-9._@][A-Za-z0-9._@-]*$ ]]
 }
 
+# valid_remote_dir <d>: `~/<name>...` or an absolute path with at least two components
+# (never `/`, `~`, `.`, `~user`, `/etc`): the sync runs rsync --delete into it.
 valid_remote_dir() {
-  [[ "$1" =~ ^[A-Za-z0-9._~/][A-Za-z0-9._~/-]*$ ]] && [[ "$1" != *..* ]]
+  [[ "$1" =~ ^[A-Za-z0-9._~/-]+$ ]] || return 1
+  [[ "$1" != *..* ]] || return 1
+  [[ "$1" =~ ^~/[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] && return 0
+  [[ "$1" =~ ^/[A-Za-z0-9_.-]+/[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] && return 0
+  return 1
 }
 
 # a word of a remote command or an ssh option: no whitespace/shell metacharacters
@@ -38,22 +44,50 @@ _remote_opts() {
   # shellcheck disable=SC2086  # word-splitting REMOTE_SSH_OPTS is intended
   for w in ${REMOTE_SSH_OPTS:-}; do
     _valid_remote_word "$w" || { echo "Error: invalid REMOTE_SSH_OPTS word '${w}'." >&2; return 1; }
+    case "$w" in
+      -p | -P) echo "Error: use -oPort=N instead of ${w} in REMOTE_SSH_OPTS (ssh, scp and rsync disagree on -p/-P)." >&2; return 1 ;;
+    esac
     REMOTE_OPTS+=("$w")
   done
 }
 
-# remote_sync <host>: repo by rsync (without secrets/config), secrets and config by scp, mode 600.
+# remote_sync <host>: repo by rsync (tar over ssh when the host has no rsync yet), without
+# secrets/config; secrets, config and custom/ by scp, private on the host.
 remote_sync() {
-  local host="$1" dir="$REMOTE_DIR"
+  local host="$1" dir="$REMOTE_DIR" rc=0
   local -a excludes=(--exclude=.git --exclude=.cache --exclude=.rendered '--exclude=*kubeconfig*'
     --exclude=secrets/ --exclude=config.env --exclude=custom/ --exclude=remote/ --exclude=.superpowers)
   echodate "Syncing the repo to ${host}:${dir}."
-  rsync -az --delete -e "ssh ${REMOTE_OPTS[*]}" "${excludes[@]}" "${ROOT}/" "${host}:${dir}/" || return 1
-  ssh "${REMOTE_OPTS[@]}" "$host" "mkdir -p ${dir}/secrets && chmod 700 ${dir}/secrets" || return 1
-  [ ! -f "${ROOT}/secrets/secrets.env" ] || scp "${REMOTE_OPTS[@]}" "${ROOT}/secrets/secrets.env" "${host}:${dir}/secrets/secrets.env" || return 1
-  [ ! -f "${ROOT}/config.env" ] || scp "${REMOTE_OPTS[@]}" "${ROOT}/config.env" "${host}:${dir}/config.env" || return 1
+
+  # rsync --delete / tar must never run into a directory that is not a runner checkout
+  ssh "${REMOTE_OPTS[@]}" "$host" ": kkp-dir-check; d=${dir}; if [ -d \"\$d\" ] && [ -n \"\$(ls -A \"\$d\" 2>/dev/null)\" ] && [ ! -f \"\$d/kkp-local.sh\" ]; then exit 3; fi" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "Error: ${host}:${dir} exists, is not empty and is not a kkp-local-runner checkout; refusing to sync into it. Pick another REMOTE_DIR." >&2
+    return 1
+  fi
+
+  if ssh "${REMOTE_OPTS[@]}" "$host" "command -v rsync >/dev/null 2>&1"; then
+    rsync -az --delete -e "ssh ${REMOTE_OPTS[*]}" "${excludes[@]}" "${ROOT}/" "${host}:${dir}/" || return 1
+  else
+    echodate "WARNING: no rsync on ${host}; copying with tar (files deleted locally are not removed there). prereqs install adds rsync."
+    tar -C "$ROOT" --exclude=.git --exclude=.cache --exclude=.rendered '--exclude=*kubeconfig*' \
+      --exclude=secrets --exclude=config.env --exclude=custom --exclude=remote --exclude=.superpowers -cf - . \
+      | ssh "${REMOTE_OPTS[@]}" "$host" "mkdir -p ${dir} && tar -C ${dir} -xf -" || return 1
+  fi
+
+  ssh "${REMOTE_OPTS[@]}" "$host" "mkdir -p ${dir}/secrets && chmod 700 ${dir}/secrets && rm -rf ${dir}/custom" || return 1
+  if [ -f "${ROOT}/secrets/secrets.env" ]; then
+    scp "${REMOTE_OPTS[@]}" "${ROOT}/secrets/secrets.env" "${host}:${dir}/secrets/secrets.env" || return 1
+  else
+    ssh "${REMOTE_OPTS[@]}" "$host" "rm -f ${dir}/secrets/secrets.env" || return 1
+  fi
+  if [ -f "${ROOT}/config.env" ]; then
+    scp "${REMOTE_OPTS[@]}" "${ROOT}/config.env" "${host}:${dir}/config.env" || return 1
+  else
+    ssh "${REMOTE_OPTS[@]}" "$host" "rm -f ${dir}/config.env" || return 1
+  fi
   [ ! -d "${ROOT}/custom" ] || scp -r "${REMOTE_OPTS[@]}" "${ROOT}/custom" "${host}:${dir}/" || return 1
-  ssh "${REMOTE_OPTS[@]}" "$host" "cd ${dir} && chmod 600 secrets/secrets.env config.env 2>/dev/null; true"
+  ssh "${REMOTE_OPTS[@]}" "$host" "cd ${dir} && chmod -R go-rwx secrets custom 2>/dev/null; chmod 600 secrets/secrets.env config.env 2>/dev/null; true"
 }
 
 remote_fetch() {
@@ -94,11 +128,20 @@ remote_run() {
       ;;
   esac
 
-  remote_sync "$host" || return 1
-  if remote_is_long "$@"; then
+  if remote_is_long "$@" && ssh "${REMOTE_OPTS[@]}" "$host" "command -v tmux >/dev/null 2>&1"; then
+    # a run (or its finished-but-open session) must never be silently reused or synced over
+    if ssh "${REMOTE_OPTS[@]}" "$host" "tmux has-session -t ${session} 2>/dev/null"; then
+      echo "Error: tmux session '${session}' already exists on ${host}; use: ./kkp-local.sh remote ${host} attach (or end it first)." >&2
+      return 1
+    fi
+    remote_sync "$host" || return 1
     # tmux keeps the run alive if the SSH connection drops; the sudo prompt appears in the session
-    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux new-session -A -s ${session} 'cd ${dir} && ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
+    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux new-session -s ${session} 'cd ${dir} && ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
   else
+    if remote_is_long "$@"; then
+      echodate "WARNING: no tmux on ${host}; running in the foreground (a dropped connection will stop the run)."
+    fi
+    remote_sync "$host" || return 1
     ssh -t "${REMOTE_OPTS[@]}" "$host" "cd ${dir} && ./kkp-local.sh $*"
   fi
 }

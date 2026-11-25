@@ -45,7 +45,7 @@ mkdir -p "$tmp/hostbin"; export KKP_TOOLS_PATH="$tmp/hostbin:$prefix/usr/local/b
 host_has() { printf '#!/bin/sh\necho "%s"\n' "${2:-ok}" >"$tmp/hostbin/$1"; chmod +x "$tmp/hostbin/$1"; }
 
 # --- plan on a host that has everything: empty
-for b in helm kubectl podman curl tmux; do host_has "$b"; done
+for b in helm kubectl podman curl tmux rsync; do host_has "$b"; done
 host_has kind "kind v0.33.0 go1.24 linux/amd64"
 mkdir -p "$prefix/etc/sysctl.d" "$prefix/etc/containers/containers.conf.d"
 sysctl_dropin >"$prefix/etc/sysctl.d/99-kkp-local.conf"
@@ -93,9 +93,11 @@ assert_eq "0" "$rc" "--yes install succeeds"
 assert_eq "755" "$(stat -c %a "$prefix/usr/local/bin/kind")" "kind installed mode 755"
 assert_contains "$(cat "$prefix/etc/sysctl.d/99-kkp-local.conf")" "fs.inotify.max_user_watches=524288" "sysctl drop-in written"
 assert_contains "$(cat "$prefix/etc/containers/containers.conf.d/99-kkp-local.conf")" "pids_limit = 16384" "containers drop-in written"
+assert_contains "$(calls)" "apt-get update" "package lists refreshed before installing (I9)"
 assert_contains "$(calls)" "apt-get install -y tmux" "only the missing apt package is installed"
 assert_contains "$(calls)" "sysctl -p" "sysctl applied"
 assert_eq "0" "$(find "$TMPDIR" -mindepth 1 | wc -l)" "success: no temp files left behind"
+
 host_has tmux; rm -f "$tmp/calls"
 out="$(prereqs_install --yes 2>&1)"
 assert_eq "" "$(calls)" "second run: no download/apt/sysctl calls"
@@ -107,5 +109,18 @@ out="$(prereqs_install --yes 2>&1)"; rc=$?
 assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "non-Debian: nonzero"
 assert_contains "$out" "Debian/Ubuntu" "non-Debian: explains"
 assert_eq "" "$(calls)" "non-Debian: nothing executed"
+# I1: the real CLI runs under set -euo pipefail: a failed verification must still clean up
+rm -rf "${prefix:?}/usr" "${prefix:?}/etc"; rm -f "$tmp/hostbin/kind" "$tmp/hostbin/tmux"
+cat >"$tmp/runner.sh" <<EOT
+set -euo pipefail
+for l in common platform memory prereqs prereqs_install; do source "$(dirname "$0")/../lib/\$l.sh"; done
+$(declare -f pin_url)
+pin_sha() { echo 0000000000000000000000000000000000000000000000000000000000000000; }
+prereqs_install --yes
+EOT
+PATH="$PATH" bash "$tmp/runner.sh" >/dev/null 2>&1; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "strict-mode run: checksum mismatch fails"
+assert_eq "0" "$(find "$TMPDIR" -mindepth 1 | wc -l)" "strict-mode run: no temp files left behind (errexit path)"
+host_has tmux
 rm -rf "$tmp"
 finish

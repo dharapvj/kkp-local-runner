@@ -94,7 +94,7 @@ _dropin_current() {
 
 _missing_apt_packages() {
   local p out=""
-  for p in podman curl tmux; do
+  for p in podman curl tmux rsync; do
     [ -n "$(_have_bin "$p")" ] || out+="${p} "
   done
   echo "${out% }"
@@ -104,7 +104,7 @@ _missing_apt_packages() {
 prereqs_plan() {
   local pkgs t
   pkgs="$(_missing_apt_packages)"
-  [ -z "$pkgs" ] || echo "apt-get install: ${pkgs}"
+  [ -z "$pkgs" ] || echo "apt-get update, then install: ${pkgs}"
   for t in kind helm kubectl; do
     if _tool_needs_install "$t"; then
       echo "download + verify + install: ${t} $(pin_version "$t") -> $(_kkp_bindir)/${t}"
@@ -139,9 +139,15 @@ prereqs_install() {
 
   arch="$(detect_arch)" || return 1
   tmpd="$(mktemp -d)"
+  # cleaned on every exit path: under `set -e` a failing _prereqs_apply ends the shell before
+  # any code after it runs, and Ctrl-C would otherwise leave the downloaded files behind
+  _KKP_INSTALL_TMP="$tmpd"
+  trap '[ -z "${_KKP_INSTALL_TMP:-}" ] || rm -rf "$_KKP_INSTALL_TMP"' EXIT INT TERM
   _prereqs_apply "$tmpd" "$arch"
   rc=$?
   rm -rf "$tmpd"
+  _KKP_INSTALL_TMP=""
+  trap - EXIT INT TERM
   return "$rc"
 }
 
@@ -169,6 +175,7 @@ _prereqs_apply() {
   # 2) system changes
   pkgs="$(_missing_apt_packages)"
   if [ -n "$pkgs" ]; then
+    apt-get update || return 1
     # shellcheck disable=SC2086
     apt-get install -y $pkgs || return 1
   fi

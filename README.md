@@ -33,8 +33,14 @@ gets a firewall check for 80/443.
 ./kkp-local.sh remote <host> fetch               # copy *-admin.kubeconfig to ./remote/<host>/
 ./kkp-local.sh remote <host> kubectl get pods -A # kubectl on the host (its seed kubeconfig is local to it)
 ```
-Settings: `REMOTE_DIR` (default `~/kkp-local-runner`), `REMOTE_SSH_OPTS`, `REMOTE_TMUX_SESSION`.
-`secrets/secrets.env`, `config.env` and `custom/` are copied with scp (mode 600); nothing
+Settings: `REMOTE_DIR` (default `~/kkp-local-runner`; must be `~/<name>` or an absolute path
+with two components, and the sync refuses a non-empty directory that is not a runner checkout),
+`REMOTE_SSH_OPTS` (use `-oPort=N`-style options, `-p`/`-P` are refused), `REMOTE_TMUX_SESSION`.
+A finished or running tmux session is never reused: `remote <host> up` refuses and points at
+`attach`. Hosts without tmux run in the foreground; hosts without rsync get a tar copy
+(`prereqs install` adds both).
+`secrets/secrets.env`, `config.env` and `custom/` are copied with scp and made private (go-rwx) on the host;
+stale copies of them are removed when you delete them locally; nothing
 secret goes into a command line. The host needs sudo (asked once at the start, with a
 terminal) and, for long runs, tmux. Open the dashboard at the host's LAN IP.
 `REMOTE_SSH_OPTS` words and the command are validated; shell metacharacters are refused.

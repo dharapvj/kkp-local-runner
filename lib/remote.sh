@@ -109,6 +109,15 @@ remote_sync() {
   else
     ssh "${REMOTE_OPTS[@]}" "$host" "rm -f ${dir}/secrets/secrets.env" || return 1
   fi
+  # EE: the pull secret and the optional KubermaticConfiguration overlay travel like secrets.env
+  local ee
+  for ee in imagepullsecret.json kubermatic-overlay.yaml; do
+    if [ -f "${ROOT}/secrets/${ee}" ]; then
+      scp "${REMOTE_OPTS[@]}" "${ROOT}/secrets/${ee}" "${host}:${dir}/secrets/${ee}" || return 1
+    else
+      ssh "${REMOTE_OPTS[@]}" "$host" "rm -f ${dir}/secrets/${ee}" || return 1
+    fi
+  done
   if [ -f "${ROOT}/config.env" ]; then
     scp "${REMOTE_OPTS[@]}" "${ROOT}/config.env" "${host}:${dir}/config.env" || return 1
   else

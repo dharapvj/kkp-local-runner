@@ -110,6 +110,22 @@ Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
 `/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity and, with MLA, `mla-gateway`) last for the session; after a reboot (or WSL restart) run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
+## Enterprise Edition
+```
+EDITION=ee                                   # config.env
+cp secrets/imagepullsecret.json.example secrets/imagepullsecret.json   # then paste the real JSON, chmod 600
+```
+`secrets/imagepullsecret.json` is the Docker-config JSON Kubermatic provides (`{"auths":{"quay.io/kubermatic":...}}`).
+`up` checks it first (valid JSON, a quay.io entry, no group/other access) and then: fetches the private
+`kubermatic-ee` image with it (`podman --authfile`, cached as `.cache/<version>-ee`), injects it as
+`spec.imagePullSecret`, and gives the quay mirror the robot account from it, so the private images pull
+through the cache. The mirror then holds credentials (in its container environment, root-readable) and
+caches EE images on disk, which is why this suits internal machines. Changing the credentials recreates
+the mirror (the cache volume is kept); running CE again drops them. Anything else secret or EE-specific
+goes in `secrets/kubermatic-overlay.yaml`, merged over the KubermaticConfiguration last
+(`kubectl patch --local --type merge`, offline). `remote` copies both files like `secrets.env`.
+An existing cluster cannot change edition: `./kkp-local.sh down`, then `up`.
+
 ## When 80/443 are taken: a reverse proxy in front
 If another service owns 80/443 on the machine (e.g. Nginx Proxy Manager), run KKP on other host
 ports and let the proxy serve the real URL:

@@ -34,6 +34,8 @@ export ROOT="$tmp/repo"; mkdir -p "$ROOT/secrets" "$ROOT/custom"
 echo "DEX_STATIC_PASSWORD_HASH='TOPSECRETVALUE'" >"$ROOT/secrets/secrets.env"; chmod 600 "$ROOT/secrets/secrets.env"
 echo "VERSION=v2.31.4" >"$ROOT/config.env"
 echo "x: 1" >"$ROOT/custom/10-a.yaml"
+echo '{"auths":{"quay.io/kubermatic":{"auth":"TOPSECRETVALUE"}}}' >"$ROOT/secrets/imagepullsecret.json"; chmod 600 "$ROOT/secrets/imagepullsecret.json"
+echo "spec: {x: TOPSECRETVALUE}" >"$ROOT/secrets/kubermatic-overlay.yaml"; chmod 600 "$ROOT/secrets/kubermatic-overlay.yaml"
 export REMOTE_DIR="~/kkp-local-runner"
 
 # --- validation
@@ -107,6 +109,17 @@ assert_contains "$c" "chmod 600" "files are chmod 600 on the host"
 assert_eq "0" "$(grep -c TOPSECRETVALUE <<<"$c")" "secret VALUES never appear in any argv"
 assert_eq "0" "$(grep '^rsync' <<<"$c" | grep -c 'secrets.env')" "rsync itself never carries secrets.env"
 assert_contains "$c" "kkp-box:" "target host used"
+
+# --- EE: the pull secret and the overlay travel like secrets.env (scp, private), and stale ones are removed
+assert_contains "$c" "secrets/imagepullsecret.json" "imagepullsecret.json copied by scp"
+assert_contains "$c" "secrets/kubermatic-overlay.yaml" "kubermatic-overlay.yaml copied by scp"
+assert_eq "0" "$(grep '^rsync' <<<"$c" | grep -c 'imagepullsecret\|kubermatic-overlay')" "rsync never carries them"
+rm -f "$ROOT/secrets/imagepullsecret.json" "$ROOT/secrets/kubermatic-overlay.yaml"; reset
+remote_run kkp-box status >/dev/null 2>&1
+assert_contains "$(calls)" "rm -f" "files deleted locally are removed on the host too"
+assert_contains "$(calls | grep 'rm -f')" "imagepullsecret.json" "including the EE pull secret"
+echo '{"auths":{"quay.io/kubermatic":{"auth":"TOPSECRETVALUE"}}}' >"$ROOT/secrets/imagepullsecret.json"; chmod 600 "$ROOT/secrets/imagepullsecret.json"
+echo "spec: {x: TOPSECRETVALUE}" >"$ROOT/secrets/kubermatic-overlay.yaml"; chmod 600 "$ROOT/secrets/kubermatic-overlay.yaml"
 
 # --- long vs short commands
 reset; remote_run kkp-box up >/dev/null 2>&1

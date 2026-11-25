@@ -110,19 +110,30 @@ usercluster_render() {
 # offered_versions <kubeconfig> <name>: the versions the cluster webhook accepts,
 # learned from the rejection of a deliberately invalid one (server-side dry run).
 offered_versions() {
-  local kubeconfig="$1" name="$2" probe out versions
+  local kubeconfig="$1" name="$2" probe out versions="" attempt=1
+  local max="${USERCLUSTER_PROBE_ATTEMPTS:-12}"
   probe="$(mktemp -d)"
   # A throwaway name keeps the probe on the webhook's CREATE path even when the
   # real cluster already exists (an update would be validated differently).
-  # the probe only needs a manifest the webhook can parse; no real email (and so no secrets) required
+  # The probe only needs a manifest the webhook can parse: no real email (so no secrets) required.
   DASHBOARD_LOGIN_EMAIL="${DASHBOARD_LOGIN_EMAIL:-probe@example.invalid}" usercluster_render kkp-probe v0.0.1 "$probe" || { rm -rf "$probe"; return 1; }
-  out="$(kubectl --kubeconfig "$kubeconfig" apply --dry-run=server -f "${probe}/usercluster.yaml" 2>&1 || true)"
+  # Right after an install the cluster webhook may not be serving yet, and then it answers with
+  # an error instead of the list: wait and ask again (otherwise "nothing offered" is misreported).
+  while :; do
+    out="$(kubectl --kubeconfig "$kubeconfig" apply --dry-run=server -f "${probe}/usercluster.yaml" 2>&1 || true)"
+    versions="$(parse_supported_versions "$out")"
+    [ -z "$versions" ] || break
+    [ "$attempt" -lt "$max" ] || break
+    echodate "The cluster webhook did not list versions yet (attempt ${attempt}/${max}); waiting." >&2
+    sleep "${USERCLUSTER_PROBE_SLEEP:-10}"
+    attempt=$((attempt + 1))
+  done
   rm -rf "$probe"
-  versions="$(parse_supported_versions "$out")"
   if [ -z "$versions" ]; then
-    echodate "Error: could not read the supported versions from the cluster webhook; it said: ${out}" >&2
+    echodate "Error: could not read the supported versions from the cluster webhook after ${attempt} attempt(s); it said: ${out}" >&2
+    return 0
   fi
-  [ -z "$versions" ] || echo "$versions"
+  echo "$versions"
 }
 
 # wait_cluster_running <kubeconfig> <cluster_id> <timeout_seconds>

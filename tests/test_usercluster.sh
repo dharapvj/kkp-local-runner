@@ -120,6 +120,31 @@ kubectl() {
 assert_eq "v1.35.0 v1.36.3" "$(unset DASHBOARD_LOGIN_EMAIL; offered_versions /kc demo 2>/dev/null | tr '\n' ' ' | sed 's/ $//')" "offered_versions needs no DASHBOARD_LOGIN_EMAIL"
 unset -f kubectl
 
+# --- right after install the cluster webhook may not be serving yet: the probe waits and retries
+cnt="$tmp/probe.count"; : >"$cnt"
+kubectl() {
+  case "$*" in
+    *"apply --dry-run=server"*)
+      echo x >>"$cnt"
+      if [ "$(wc -l <"$cnt")" -le "${WEBHOOK_DOWN_CALLS:-2}" ]; then
+        echo 'Error from server (InternalError): Internal error occurred: failed calling webhook "clusters.kubermatic.io": dial tcp 10.96.0.5:443: connect: connection refused'
+      else
+        printf 'denied: supported values: "1.35.0", "1.35.10"'
+      fi
+      ;;
+  esac
+  return 0
+}
+out="$(USERCLUSTER_PROBE_SLEEP=0 offered_versions /kc demo 2>/dev/null | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "v1.35.0 v1.35.10" "$out" "a webhook that is not ready yet is waited for, then the list is read"
+assert_eq "3" "$(wc -l <"$cnt" | tr -d ' ')" "it took three probes (two not-ready answers, then the list)"
+: >"$cnt"
+out="$(WEBHOOK_DOWN_CALLS=99 USERCLUSTER_PROBE_ATTEMPTS=4 USERCLUSTER_PROBE_SLEEP=0 offered_versions /kc demo 2>&1 >/dev/null)"
+assert_eq "4" "$(wc -l <"$cnt" | tr -d ' ')" "gives up after USERCLUSTER_PROBE_ATTEMPTS probes"
+assert_eq "1" "$(grep -c 'could not read the supported versions' <<<"$out")" "and reports once, with what the webhook said"
+assert_contains "$out" "connection refused" "the webhook's own words are shown"
+unset -f kubectl
+
 # --- the probe uses a throwaway cluster name (always the CREATE path) and reports unparsable answers
 kubectl() {
   case "$*" in
@@ -127,7 +152,7 @@ kubectl() {
   esac
   return 0
 }
-err="$(offered_versions /kc demo 2>&1 >/dev/null)"
+err="$(USERCLUSTER_PROBE_SLEEP=0 offered_versions /kc demo 2>&1 >/dev/null)"
 assert_contains "$(cat "$tmp/probe.yaml")" "humanReadableName: kkp-probe" "probe renders a throwaway cluster, not the real one"
 assert_contains "$err" "unexpected" "unparsable webhook answer is shown"
 unset -f kubectl

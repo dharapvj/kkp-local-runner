@@ -10,7 +10,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote deps preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -67,7 +67,7 @@ esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a
@@ -115,6 +115,8 @@ cmd_up() {
   ensure_registry_mirrors
   local kkp_dir
   kkp_dir="$(fetch_kkp "$VERSION" "$CACHE_DIR")"
+  # the chart dependency archives ship inside the image; only a gap is ever downloaded
+  ensure_chart_dependencies "${kkp_dir}/charts"
   if [ "$RECREATE_CLUSTER" != false ]; then
     teardown_user_clusters
   fi

@@ -109,6 +109,15 @@ Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
 `/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a reboot (or WSL restart) run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
+## Helm dependency cache
+The KKP image ships every chart with its dependency archives already inside, but the installer
+would otherwise run `helm dependency build` before each chart and download them again from GitHub
+release assets, which is slow and often times out. Here they are used as they are
+(`--skip-dependencies`); before an install `up` checks every chart and downloads, with retries,
+only a dependency that is actually missing. The archives live in `.cache/<version>/charts`, next to
+the registry-mirror image cache, and survive `down` and re-runs. `INSTALLER_BUILD_DEPS=true`
+restores the installer's own download.
+
 ## Retries
 The installer steps (`deploy kubermatic-master`, `seed-mla`, `usercluster-mla`) are retried when
 they fail with a network error (chart download timeouts, connection resets, DNS, registry rate

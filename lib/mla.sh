@@ -13,6 +13,8 @@ _deploy_mla_stack() {
       [ -f "$f" ] && extra+=(--helm-values "$f")
     done
   fi
+  # the archives are already in the chart dirs (lib/deps.sh); do not download them again
+  [ "${INSTALLER_BUILD_DEPS:-false}" = true ] || extra+=(--skip-dependencies)
   echodate "Running kubermatic-installer deploy ${stack} (this takes several minutes)."
   KUBECONFIG="$kubeconfig" retry_transient "deploy ${stack}" "$installer" deploy "$stack" \
     --charts-directory "$charts" \

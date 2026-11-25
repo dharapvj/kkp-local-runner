@@ -1,0 +1,22 @@
+# Master and seed are the same kind cluster. `bringyourown` needs no cloud
+# credentials; worker nodes are joined manually (a later phase automates this).
+apiVersion: kubermatic.k8c.io/v1
+kind: Seed
+metadata:
+  name: kubermatic
+  namespace: kubermatic
+spec:
+  country: "DE"
+  location: "Local kind"
+  kubeconfig:
+    apiVersion: v1
+    kind: Secret
+    name: kind-local-seed-kubeconfig
+    fieldPath: kubeconfig
+    namespace: kubermatic
+  datacenters:
+    byo-local:
+      country: "DE"
+      location: "Local kind (bring your own nodes)"
+      spec:
+        bringyourown: {}

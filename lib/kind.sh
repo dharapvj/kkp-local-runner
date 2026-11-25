@@ -5,9 +5,9 @@
 export KIND_EXPERIMENTAL_PROVIDER=podman
 
 # render_kind_config <out_file>: single control-plane node. Host ports
-# 8080/8443 map to the fixed NodePorts 30080/30443 that the Envoy Gateway
-# Service is pinned to (templates/2.31/helm-values.yaml.tmpl). Host ports
-# are >=1024 so no privileged-port sysctl is needed.
+# 80/443 map to the fixed NodePorts 30080/30443 that the Envoy Gateway
+# Service is pinned to (templates/2.31/helm-values.yaml.tmpl). The Gateway
+# listens on fixed 80/443, so host ports match (rootful podman can bind them).
 render_kind_config() {
   local out="$1"
   {
@@ -23,10 +23,10 @@ nodes:
 - role: control-plane
   extraPortMappings:
   - containerPort: 30080
-    hostPort: 8080
+    hostPort: 80
     protocol: TCP
   - containerPort: 30443
-    hostPort: 8443
+    hostPort: 443
     protocol: TCP
 EOF_TAIL
   } >"$out"

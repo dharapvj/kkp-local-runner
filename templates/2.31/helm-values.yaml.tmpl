@@ -1,0 +1,65 @@
+# Helm values for `kubermatic-installer deploy kubermatic-master`.
+httpRoute:
+  gatewayName: kubermatic
+  gatewayNamespace: kubermatic
+  domain: __KKP_DOMAIN__
+  timeout: 3600s
+
+# Pin the Envoy Gateway proxy Service to the NodePorts that kind maps to host
+# 80/443 (lib/kind.sh). StrategicMerge merges Service ports by `port`.
+envoyProxy:
+  service:
+    type: NodePort
+    externalTrafficPolicy: Cluster
+    patch:
+      type: StrategicMerge
+      value:
+        spec:
+          ports:
+            - port: 80
+              nodePort: 30080
+            - port: 443
+              nodePort: 30443
+
+dex:
+  ingress:
+    enabled: false
+  config:
+    issuer: https://__KKP_DOMAIN__/dex
+    expiry:
+      signingKeys: "6h"
+      idTokens: "24h"
+    oauth2:
+      skipApprovalScreen: true
+      responseTypes:
+        - code
+        - token
+        - id_token
+    storage:
+      type: kubernetes
+      config:
+        inCluster: true
+    frontend:
+      issuer: dex
+      dir: /srv/dex/web
+      logoURL: theme/logo.svg
+      theme: light
+    enablePasswordDB: true
+    staticPasswords:
+      - email: __SECRET_DASHBOARD_LOGIN_EMAIL__
+        hash: '__SECRET_DEX_STATIC_PASSWORD_HASH__'
+        username: admin
+        userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+    staticClients:
+      - id: kubermatic
+        name: Kubermatic Dashboard
+        secret: __SECRET_DEX_KUBERMATIC_CLIENT_SECRET__
+        RedirectURIs:
+          - https://__KKP_DOMAIN__/api/v2/auth/callback
+      - id: kubermaticIssuer
+        name: Kubermatic OIDC Issuer
+        secret: __SECRET_DEX_ISSUER_CLIENT_SECRET__
+        RedirectURIs:
+          - https://__KKP_DOMAIN__/api/v1/kubeconfig
+          - https://__KKP_DOMAIN__/api/v2/kubeconfig/secret
+          - https://__KKP_DOMAIN__/api/v2/dashboard/login

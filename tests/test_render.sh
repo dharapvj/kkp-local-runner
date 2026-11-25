@@ -1,0 +1,45 @@
+#! /bin/bash
+# shellcheck disable=SC2034,SC2016
+source "$(dirname "$0")/lib.sh"
+source "$(dirname "$0")/../lib/common.sh"
+source "$(dirname "$0")/../lib/domain.sh"
+source "$(dirname "$0")/../lib/secrets.sh"
+
+# --- detect_domain
+assert_eq "kkp.1.2.3.4.nip.io" "$(DOMAIN=kkp.1.2.3.4.nip.io detect_domain)" "DOMAIN override wins"
+assert_eq "kkp.10.0.0.7.nip.io" "$(unset DOMAIN; KKP_IP_CMD='echo 10.0.0.7' detect_domain)" "domain from detected ip"
+out="$(unset DOMAIN; KKP_IP_CMD=true detect_domain 2>&1)"
+assert_fail "no ip and no DOMAIN fails" bash -c 'unset DOMAIN; source lib/common.sh; source lib/domain.sh; KKP_IP_CMD=true detect_domain'
+case "$out" in *'..'*) echo "  FAIL: malformed domain emitted"; FAILED=1 ;; *) echo "  ok: no malformed domain" ;; esac
+
+# --- load_secrets
+tmp="$(mktemp -d)"
+printf "FOO='bar'\n" >"$tmp/good.env"
+printf "FOO='CHANGEME'\n" >"$tmp/bad.env"
+assert_fail "missing secrets file fails" load_secrets "$tmp/nope.env"
+assert_fail "CHANGEME value fails" load_secrets "$tmp/bad.env"
+assert_ok "good secrets file loads" load_secrets "$tmp/good.env"
+
+# --- render_templates
+mkdir -p "$tmp/t" "$tmp/o"
+printf 'host: __KKP_DOMAIN__\nhash: __SECRET_HASH__\n' >"$tmp/t/a.yaml.tmpl"
+printf 'static: yes\n' >"$tmp/t/b.yaml"
+export KKP_DOMAIN=kkp.1.2.3.4.nip.io
+export HASH='$2a$10$ab/c&d'
+assert_ok "render succeeds" render_templates "$tmp/t" "$tmp/o"
+assert_eq 'hash: $2a$10$ab/c&d' "$(grep hash "$tmp/o/a.yaml")" "secret substituted literally (\$, /, &)"
+assert_eq "host: kkp.1.2.3.4.nip.io" "$(grep host "$tmp/o/a.yaml")" "domain substituted"
+assert_eq "static: yes" "$(cat "$tmp/o/b.yaml")" "plain files copied"
+unset HASH
+assert_fail "unset secret fails" render_templates "$tmp/t" "$tmp/o2"
+
+# --- shipped templates render cleanly with the example secrets
+sed "s/CHANGEME/x/" secrets/secrets.env.example >"$tmp/ex.env"
+assert_ok "example secrets load" load_secrets "$tmp/ex.env"
+export KKP_DOMAIN=kkp.1.2.3.4.nip.io
+assert_ok "shipped templates render" render_templates templates/2.31 "$tmp/r"
+assert_eq "0" "$(grep -rc '__[A-Z_]*__' "$tmp/r" | awk -F: '{s+=$2} END {print s}')" "no tokens left"
+assert_contains "$(cat "$tmp/r/helm-values.yaml")" "nodePort: 30443" "gateway nodeport pinned"
+
+rm -rf "$tmp"
+finish

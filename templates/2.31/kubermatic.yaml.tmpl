@@ -1,0 +1,31 @@
+# KubermaticConfiguration for the local kind install (master == seed).
+# Rendered by lib/secrets.sh into .rendered/ (gitignored): __KKP_DOMAIN__ and
+# __SECRET_*__ tokens are substituted from the environment.
+apiVersion: kubermatic.k8c.io/v1
+kind: KubermaticConfiguration
+metadata:
+  name: kubermatic
+  namespace: kubermatic
+spec:
+  ingress:
+    domain: __KKP_DOMAIN__
+    certificateIssuer:
+      apiGroup: null
+      kind: ClusterIssuer
+      # ca-issuer (ca-issuer.yaml), not a plain self-signed issuer: oauth2-proxy
+      # and others must be able to trust the dex endpoint, and a self-signed
+      # leaf cert (CA:FALSE) can never be its own trust anchor.
+      name: ca-issuer
+  featureGates:
+    OIDCKubeCfgEndpoint: true
+    OpenIDAuthPlugin: true
+  auth:
+    clientID: kubermatic
+    clientSecret: __SECRET_DEX_KUBERMATIC_CLIENT_SECRET__
+    issuerClientID: kubermaticIssuer
+    issuerClientSecret: __SECRET_DEX_ISSUER_CLIENT_SECRET__
+    issuerCookieKey: __SECRET_ISSUER_COOKIE_KEY__
+    serviceAccountKey: __SECRET_SERVICE_ACCOUNT_KEY__
+    # the CA is local; the API can't validate it against a public root
+    skipTokenIssuerTLSVerify: true
+    tokenIssuer: https://__KKP_DOMAIN__/dex

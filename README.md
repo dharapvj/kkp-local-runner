@@ -109,6 +109,24 @@ Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
 `/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a reboot (or WSL restart) run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
+## When 80/443 are taken: a reverse proxy in front
+If another service owns 80/443 on the machine (e.g. Nginx Proxy Manager), run KKP on other host
+ports and let the proxy serve the real URL:
+```
+HOST_HTTP_PORT=18080
+HOST_HTTPS_PORT=18443
+DOMAIN=kkp.lab.example.com      # required: the public name the proxy serves on 443
+```
+The proxy forwards `https://kkp.lab.example.com` (and, with the MLA switches on, `grafana.`,
+`prometheus.`, `alertmanager.`, `grafana-user.`, `alertmanager-user.` plus the domain) to
+`https://<machine-ip>:18443`. `up` prints the exact list. Each proxy host needs Websockets on, SNI
+sent upstream (`proxy_ssl_server_name on; proxy_ssl_name $host;`, because the Gateway listener is
+bound to the hostname) and no upstream certificate verification (it is signed by the local CA); the
+proxy's own certificate is what browsers see. The URLs inside KKP carry no port, so opening
+`https://<ip>:18443` directly does not work. User-cluster API servers and the tunnels use their own
+random ports and are not affected. The host ports are fixed when the kind cluster is created, so
+changing them means recreating it.
+
 ## Helm dependency cache
 The KKP image ships every chart with its dependency archives already inside, but the installer
 would otherwise run `helm dependency build` before each chart and download them again from GitHub

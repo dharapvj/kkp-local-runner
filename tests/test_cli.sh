@@ -118,6 +118,17 @@ assert_eq "yes" "$([ -f "$stubs/remote.called" ] && echo yes || echo no)" "remot
 assert_eq "no" "$([ -f "$stubs/sudo2.called" ] && echo yes || echo no)" "remote does not use local sudo"
 rm -f "$stubs"/{ssh,rsync,scp,sudo} "$stubs/remote.called" "$stubs/sudo2.called"
 
+# host ports: validated, and non-default ports need the public DOMAIN (the URLs carry no port)
+out="$(VERSION=v2.31.4 HOST_HTTPS_PORT=99999 KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "HOST_HTTPS_PORT" "invalid port rejected"
+out="$(VERSION=v2.31.4 HOST_HTTPS_PORT=8443 HOST_HTTP_PORT=8443 DOMAIN=kkp.example.com KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "different" "same port for HTTP and HTTPS rejected"
+out="$(VERSION=v2.31.4 HOST_HTTPS_PORT=18443 KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "DOMAIN" "non-default ports without DOMAIN are refused (nip.io URLs would have no port)"
+out="$(VERSION=v2.31.4 HOST_HTTPS_PORT=18443 DOMAIN=kkp.example.com KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_eq "0" "$(grep -c 'DOMAIN' <<<"$out")" "with DOMAIN set the port setup passes preflight_config (it then stops at the secrets)"
+assert_contains "$out" "secrets" "and reaches the secrets check"
+
 # I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path
 printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"
 chmod +x "$stubs/sudo"

@@ -9,6 +9,21 @@ preflight_config() {
     return 1
   fi
   classify_version "$VERSION" >/dev/null || return 1
+  local pv http="${HOST_HTTP_PORT:-80}" https="${HOST_HTTPS_PORT:-443}"
+  for pv in HOST_HTTP_PORT HOST_HTTPS_PORT; do
+    if [ -n "${!pv:-}" ] && ! valid_port "${!pv}"; then
+      echo "Error: ${pv} must be a port number between 1 and 65535, got '${!pv}'." >&2
+      return 1
+    fi
+  done
+  if [ "$http" = "$https" ]; then
+    echo "Error: HOST_HTTP_PORT and HOST_HTTPS_PORT must be different (both are ${http})." >&2
+    return 1
+  fi
+  if ! ports_are_default "$http" "$https" && [ -z "${DOMAIN:-}" ]; then
+    echo "Error: non-default HOST_HTTP_PORT/HOST_HTTPS_PORT need DOMAIN set to the public hostname your reverse proxy serves on 443 (the dashboard URLs carry no port, so the auto-detected nip.io name would not work)." >&2
+    return 1
+  fi
   if [ -n "${KIND_CPUS:-}" ] && ! cpu_limit_valid "$KIND_CPUS"; then
     echo "Error: KIND_CPUS must be a positive number (e.g. 8 or 4.5), got '${KIND_CPUS}'." >&2
     return 1

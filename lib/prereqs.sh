@@ -59,14 +59,14 @@ check_cgroup_v2() {
 }
 
 check_ports_free() {
-  local busy own
+  local busy own http="${KKP_HOST_HTTP_PORT:-80}" https="${KKP_HOST_HTTPS_PORT:-443}"
   if ! command -v ss >/dev/null 2>&1; then
     _pc_ok ports "not checked (ss not installed)"
     return 0
   fi
-  busy="$(ss -ltn 2>/dev/null | awk '{print $4}' | grep -E ':(80|443)$' | sed 's/.*://' | sort -u | tr '\n' ' ')"
+  busy="$(ss -ltn 2>/dev/null | awk '{print $4}' | grep -E ":(${http}|${https})$" | sed 's/.*://' | sort -u | tr '\n' ' ')"
   if [ -z "$busy" ]; then
-    _pc_ok ports "80 and 443 are free"
+    _pc_ok ports "${http} and ${https} are free"
     return 0
   fi
   # our kind node lives in rootful podman: only root (or sudo -n) can see it
@@ -76,11 +76,11 @@ check_ports_free() {
     own="$(sudo -n podman ps --filter name=kkp-local-control-plane --format '{{.Names}}' 2>/dev/null)" || own=""
   fi
   if [ -n "$own" ]; then
-    _pc_ok ports "80/443 held by our own kind node"
+    _pc_ok ports "${http}/${https} held by our own kind node"
   elif [ "$(_pc_uid)" != 0 ]; then
     _pc_warn ports "port(s) ${busy% } in use; may be this tool's own node, which only root can see: re-run as root (sudo ./kkp-local.sh prereqs check) to tell"
   else
-    _pc_fail ports "port(s) ${busy% } already in use by something else; stop it first (the Gateway needs 80 and 443)"
+    _pc_fail ports "port(s) ${busy% } already in use by something else; stop it, or choose other HOST_HTTP_PORT/HOST_HTTPS_PORT (then serve the real URL through a reverse proxy)"
   fi
 }
 
@@ -155,22 +155,22 @@ check_memory() {
 
 # check_firewall: native Linux only (on WSL the browser reaches the VM through Windows, not through ufw).
 check_firewall() {
-  local out
+  local out http="${KKP_HOST_HTTP_PORT:-80}" https="${KKP_HOST_HTTPS_PORT:-443}"
   [ "$(detect_platform)" = linux ] || return 0
   command -v ufw >/dev/null 2>&1 || return 0
   if [ "$(_pc_uid)" = 0 ]; then
     out="$(ufw status 2>/dev/null)" || return 0
   else
     out="$(sudo -n ufw status 2>/dev/null)" || {
-      _pc_warn firewall "ufw is installed but its status needs root; check: sudo ufw status (80/tcp and 443/tcp must be allowed for other machines)"
+      _pc_warn firewall "ufw is installed but its status needs root; check: sudo ufw status (${http}/tcp and ${https}/tcp must be allowed for other machines)"
       return 0
     }
   fi
   grep -q '^Status: active' <<<"$out" || { _pc_ok firewall "ufw inactive"; return 0; }
-  if grep -qE '(^|[^0-9])80(/tcp)? +ALLOW' <<<"$out" && grep -qE '(^|[^0-9])443(/tcp)? +ALLOW' <<<"$out"; then
-    _pc_ok firewall "ufw allows 80 and 443"
+  if grep -qE "(^|[^0-9])${http}(/tcp)? +ALLOW" <<<"$out" && grep -qE "(^|[^0-9])${https}(/tcp)? +ALLOW" <<<"$out"; then
+    _pc_ok firewall "ufw allows ${http} and ${https}"
   else
-    _pc_warn firewall "ufw is active and does not allow 80/443, so other machines cannot reach the dashboard; fix: sudo ufw allow 80/tcp && sudo ufw allow 443/tcp"
+    _pc_warn firewall "ufw is active and does not allow ${http}/${https}, so other machines (or your reverse proxy) cannot reach KKP; fix: sudo ufw allow ${http}/tcp && sudo ufw allow ${https}/tcp"
   fi
 }
 

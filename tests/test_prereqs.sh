@@ -68,6 +68,19 @@ assert_contains "$(good prereqs_check)" "ok: ports" "our own kind node holding 8
 stub podman 'case "$1" in --version) echo "podman version 5.0.0" ;; ps) : ;; esac'
 stub ss ': # nothing listening'
 
+# ports: the CONFIGURED host ports are checked, not a hardcoded 80/443
+stub ss 'printf "LISTEN 0 128 0.0.0.0:80 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n"'
+out="$(HOST_HTTP_PORT=18080 HOST_HTTPS_PORT=18443 KKP_HOST_HTTP_PORT=18080 KKP_HOST_HTTPS_PORT=18443 good prereqs_check)"; rc=$?
+assert_eq "0" "$rc" "other services on 80/443 do not matter when KKP uses 18080/18443"
+assert_contains "$out" "ok: ports" "ports ok"
+assert_contains "$out" "18443" "the message names the configured ports"
+stub ss 'printf "LISTEN 0 128 0.0.0.0:18443 0.0.0.0:*\n"'
+out="$(KKP_HOST_HTTP_PORT=18080 KKP_HOST_HTTPS_PORT=18443 good prereqs_check)"; rc=$?
+assert_eq "1" "$rc" "a listener on the configured HTTPS port fails"
+assert_contains "$out" "FAIL: ports" "FAIL"
+assert_contains "$out" "18443" "naming the busy port"
+stub ss ': # nothing listening'
+
 # I6: without root our own rootful node is invisible: never a false FAIL
 stub ss 'printf "LISTEN 0 128 0.0.0.0:80 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n"'
 out="$(FAKE_UID=1000 good prereqs_check)"; rc=$?
@@ -111,6 +124,13 @@ stub ufw 'printf "Status: active\n\nTo   Action   From\n22/tcp ALLOW Anywhere\n"
 assert_contains "$(good prereqs_check)" "WARN: firewall" "ufw active without 80/443 WARN"
 stub ufw 'printf "Status: active\n\n80/tcp ALLOW Anywhere\n443/tcp ALLOW Anywhere\n"'
 assert_eq "0" "$(good prereqs_check | grep -c 'WARN: firewall')" "ufw allowing 80/443 is fine"
+# the firewall check follows the configured host ports (the proxy VM must reach them)
+stub ufw 'printf "Status: active\n\n80/tcp ALLOW Anywhere\n443/tcp ALLOW Anywhere\n"'
+out="$(KKP_HOST_HTTP_PORT=18080 KKP_HOST_HTTPS_PORT=18443 good prereqs_check)"
+assert_contains "$out" "WARN: firewall" "ufw allowing only 80/443 is a WARN when KKP uses 18080/18443"
+assert_contains "$out" "18443" "and names the configured port"
+stub ufw 'printf "Status: active\n\n18080/tcp ALLOW Anywhere\n18443/tcp ALLOW Anywhere\n"'
+assert_eq "0" "$(KKP_HOST_HTTP_PORT=18080 KKP_HOST_HTTPS_PORT=18443 good prereqs_check | grep -c 'WARN: firewall')" "ufw allowing the configured ports is fine"
 stub ufw 'echo "Status: inactive"'
 
 # memory: MemTotal vs the estimate for the enabled switches; WSL advice only on WSL

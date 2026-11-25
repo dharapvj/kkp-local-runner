@@ -10,7 +10,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote deps preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote deps proxy preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -67,7 +67,7 @@ esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS HOST_HTTP_PORT HOST_HTTPS_PORT; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a
@@ -78,6 +78,9 @@ if [ -f "$CONFIG_FILE" ]; then
   set +a
 fi
 RECREATE_CLUSTER="${RECREATE_CLUSTER:-true}"
+# the kind node publishes these host ports (default 80/443; see README: reverse proxy)
+export KKP_HOST_HTTP_PORT="${HOST_HTTP_PORT:-${KKP_HOST_HTTP_PORT:-80}}"
+export KKP_HOST_HTTPS_PORT="${HOST_HTTPS_PORT:-${KKP_HOST_HTTPS_PORT:-443}}"
 SEED_MLA="${SEED_MLA:-false}"
 USERCLUSTER_MLA="${USERCLUSTER_MLA:-false}"
 USERCLUSTER="${USERCLUSTER:-}"
@@ -153,13 +156,18 @@ cmd_up() {
 
   install_optional_parts "${kkp_dir}/kubermatic-installer" "${kkp_dir}/charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"
 
+  local dash_note="(self-signed CA: accept the warning)"
+  ports_are_default "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT" || dash_note="(through your reverse proxy, see below)"
   cat <<EOT
 
 KKP ${VERSION} is up.
-  Dashboard : https://${KKP_DOMAIN}   (self-signed CA: accept the warning)
+  Dashboard : https://${KKP_DOMAIN}   ${dash_note}
   Login     : ${DASHBOARD_LOGIN_EMAIL} / the password you hashed into secrets.env
   Kubeconfig: ${KUBECONFIG_FILE}
 EOT
+  if ! ports_are_default "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT"; then
+    proxy_hint "$KKP_DOMAIN" "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT" "$(detect_ip)" "$SEED_MLA" "$USERCLUSTER_MLA"
+  fi
   if [ -n "$USERCLUSTER" ]; then
     echo "  User cluster '${USERCLUSTER}': kubectl --kubeconfig ${ROOT}/${USERCLUSTER}-admin.kubeconfig get nodes"
   fi

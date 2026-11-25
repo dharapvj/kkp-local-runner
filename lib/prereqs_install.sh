@@ -1,0 +1,192 @@
+#! /bin/bash
+# `prereqs install` (Debian/Ubuntu): installs what `prereqs check` finds missing.
+# Meant to be sourced; requires lib/common.sh, lib/platform.sh, lib/prereqs.sh.
+# Files are written under ${KKP_PREFIX:-} (empty on a real host) so tests can use a
+# temp root; KKP_TOOLS_PATH overrides where tools are looked up (tests only).
+
+KKP_KIND_PIN_VERSION=v0.33.0
+KKP_HELM_PIN_VERSION=v3.22.1
+KKP_KUBECTL_PIN_VERSION=v1.35.10
+
+# SHA-256 of the pinned artifacts, copied from the projects' own checksum files:
+#   kind     https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-<arch>.sha256sum
+#   helm     https://get.helm.sh/helm-v3.22.1-linux-<arch>.tar.gz.sha256sum
+#   kubectl  https://dl.k8s.io/release/v1.35.10/bin/linux/<arch>/kubectl.sha256
+declare -A KKP_PIN_SHA=(
+  [kind-amd64]=aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+  [kind-arm64]=20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2
+  [helm-amd64]=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+  [helm-arm64]=4c29e286b279d170fa048ddfc3e4e83dcd069ca9c52102766ba672d7149e694d
+  [kubectl-amd64]=c49a28f1f4efc4d475ed05f47f2ce8e563bf7bef69ed77fe1b924ea6d83b6327
+  [kubectl-arm64]=283f1be6a46b3695b625e25030106b8ffe18bd0d3a900f5b65c259ca407f04f5
+)
+
+# pin_version <tool>: KIND_VERSION overrides kind's pin (then KIND_SHA256 is required).
+pin_version() {
+  case "$1" in
+    kind) echo "${KIND_VERSION:-$KKP_KIND_PIN_VERSION}" ;;
+    helm) echo "$KKP_HELM_PIN_VERSION" ;;
+    kubectl) echo "$KKP_KUBECTL_PIN_VERSION" ;;
+  esac
+}
+
+# pin_url <tool>
+pin_url() {
+  local arch v
+  arch="$(detect_arch)" || return 1
+  v="$(pin_version "$1")"
+  case "$1" in
+    kind) echo "https://github.com/kubernetes-sigs/kind/releases/download/${v}/kind-linux-${arch}" ;;
+    helm) echo "https://get.helm.sh/helm-${v}-linux-${arch}.tar.gz" ;;
+    kubectl) echo "https://dl.k8s.io/release/${v}/bin/linux/${arch}/kubectl" ;;
+  esac
+}
+
+# pin_sha <tool>
+pin_sha() {
+  local arch
+  arch="$(detect_arch)" || return 1
+  if [ "$1" = kind ] && [ -n "${KIND_VERSION:-}" ] && [ "$KIND_VERSION" != "$KKP_KIND_PIN_VERSION" ]; then
+    echo "${KIND_SHA256:-}"
+    return 0
+  fi
+  echo "${KKP_PIN_SHA[$1-$arch]}"
+}
+
+# verify_sha256 <file> <expected>
+verify_sha256() {
+  [ -n "$2" ] && [ "$(sha256sum "$1" | awk '{print $1}')" = "$2" ]
+}
+
+sysctl_dropin() {
+  printf '%s\n' 'fs.inotify.max_user_instances=512' 'fs.inotify.max_user_watches=524288' 'net.ipv4.ip_forward=1'
+}
+
+containers_dropin() {
+  printf '%s\n' '[containers]' 'pids_limit = 16384'
+}
+
+_kkp_bindir() { echo "${KKP_PREFIX:-}/usr/local/bin"; }
+_kkp_sysctl_file() { echo "${KKP_PREFIX:-}/etc/sysctl.d/99-kkp-local.conf"; }
+_kkp_containers_file() { echo "${KKP_PREFIX:-}/etc/containers/containers.conf.d/99-kkp-local.conf"; }
+
+# _have_bin <name>: prints the path when the tool is available.
+_have_bin() {
+  ( PATH="${KKP_TOOLS_PATH:-$PATH}"; command -v "$1" )
+}
+
+# _tool_needs_install <kind|helm|kubectl>
+_tool_needs_install() {
+  local path v
+  path="$(_have_bin "$1")"
+  [ -n "$path" ] || return 0
+  if [ "$1" = kind ]; then
+    v="$("$path" version 2>/dev/null | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -n1)"
+    [ -n "$v" ] && version_ge "$v" "$KKP_MIN_KIND" && return 1
+    return 0
+  fi
+  return 1
+}
+
+_dropin_current() {
+  [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]
+}
+
+_missing_apt_packages() {
+  local p out=""
+  for p in podman curl tmux; do
+    [ -n "$(_have_bin "$p")" ] || out+="${p} "
+  done
+  echo "${out% }"
+}
+
+# prereqs_plan: one line per change that is actually needed (empty when none).
+prereqs_plan() {
+  local pkgs t
+  pkgs="$(_missing_apt_packages)"
+  [ -z "$pkgs" ] || echo "apt-get install: ${pkgs}"
+  for t in kind helm kubectl; do
+    if _tool_needs_install "$t"; then
+      echo "download + verify + install: ${t} $(pin_version "$t") -> $(_kkp_bindir)/${t}"
+    fi
+  done
+  _dropin_current "$(_kkp_sysctl_file)" "$(sysctl_dropin)" || echo "write: $(_kkp_sysctl_file) (inotify limits, ip_forward)"
+  _dropin_current "$(_kkp_containers_file)" "$(containers_dropin)" || echo "write: $(_kkp_containers_file) (pids_limit)"
+  mountpoint -q "${KKP_BPFFS_PATH:-/sys/fs/bpf}" 2>/dev/null || echo "mount: bpffs at ${KKP_BPFFS_PATH:-/sys/fs/bpf}"
+  return 0
+}
+
+# prereqs_install [--yes]
+prereqs_install() {
+  local plan ans arch tmpd rc
+  if [ "$(detect_distro_family)" != debian ]; then
+    echo "Error: automatic install supports Debian/Ubuntu only. Install kind, helm, kubectl, podman, curl and tmux yourself, then run: ./kkp-local.sh prereqs check" >&2
+    return 1
+  fi
+  plan="$(prereqs_plan)"
+  if [ -z "$plan" ]; then
+    echodate "Nothing to do: all prerequisites are already in place."
+    return 0
+  fi
+  echo "The following changes will be made:"
+  # shellcheck disable=SC2001
+  sed 's/^/  - /' <<<"$plan"
+  if [ "${1:-}" != --yes ]; then
+    printf 'Proceed? [y/N] '
+    read -r ans || ans=""
+    [[ "$ans" =~ ^[Yy] ]] || { echo "Aborted; nothing changed."; return 0; }
+  fi
+
+  arch="$(detect_arch)" || return 1
+  tmpd="$(mktemp -d)"
+  _prereqs_apply "$tmpd" "$arch"
+  rc=$?
+  rm -rf "$tmpd"
+  return "$rc"
+}
+
+# _prereqs_apply <tmpdir> <arch>: the download/verify/install work; the caller removes <tmpdir>.
+_prereqs_apply() {
+  local tmpd="$1" arch="$2" t pkgs
+
+  # 1) download and verify everything first: a bad checksum must change nothing
+  for t in kind helm kubectl; do
+    _tool_needs_install "$t" || continue
+    echodate "Downloading ${t} $(pin_version "$t")."
+    curl -fsSL -o "${tmpd}/${t}.dl" "$(pin_url "$t")" || { echo "Error: download of ${t} failed." >&2; return 1; }
+    if ! verify_sha256 "${tmpd}/${t}.dl" "$(pin_sha "$t")"; then
+      echo "Error: checksum mismatch for ${t}; refusing to install anything." >&2
+      return 1
+    fi
+    if [ "$t" = helm ]; then
+      tar -xzf "${tmpd}/helm.dl" -C "$tmpd" "linux-${arch}/helm" || return 1
+      mv "${tmpd}/linux-${arch}/helm" "${tmpd}/helm.bin"
+    else
+      mv "${tmpd}/${t}.dl" "${tmpd}/${t}.bin"
+    fi
+  done
+
+  # 2) system changes
+  pkgs="$(_missing_apt_packages)"
+  if [ -n "$pkgs" ]; then
+    # shellcheck disable=SC2086
+    apt-get install -y $pkgs || return 1
+  fi
+  mkdir -p "$(_kkp_bindir)"
+  for t in kind helm kubectl; do
+    [ -f "${tmpd}/${t}.bin" ] && install -m 755 "${tmpd}/${t}.bin" "$(_kkp_bindir)/${t}"
+  done
+  if ! _dropin_current "$(_kkp_sysctl_file)" "$(sysctl_dropin)"; then
+    mkdir -p "$(dirname "$(_kkp_sysctl_file)")"
+    sysctl_dropin >"$(_kkp_sysctl_file)"
+    sysctl -p "$(_kkp_sysctl_file)" >/dev/null || true
+  fi
+  if ! _dropin_current "$(_kkp_containers_file)" "$(containers_dropin)"; then
+    mkdir -p "$(dirname "$(_kkp_containers_file)")"
+    containers_dropin >"$(_kkp_containers_file)"
+  fi
+  if ! mountpoint -q "${KKP_BPFFS_PATH:-/sys/fs/bpf}" 2>/dev/null; then
+    mount -t bpf bpf "${KKP_BPFFS_PATH:-/sys/fs/bpf}" || echodate "WARNING: could not mount bpffs; cilium user clusters need it."
+  fi
+  echodate "Done. Verify with: ./kkp-local.sh prereqs check"
+}

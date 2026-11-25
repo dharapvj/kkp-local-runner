@@ -10,7 +10,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -203,7 +203,7 @@ cmd_usercluster_delete() {
 }
 
 cmd_prereqs_check() { prereqs_check; }
-cmd_prereqs_install() { echo "cmd_prereqs_install: not implemented" >&2; return 1; }
+cmd_prereqs_install() { prereqs_install "$@"; }
 
 if [ "$1" = usercluster ] || [ "$1" = prereqs ]; then
   "cmd_${1}_$2" "${@:3}"

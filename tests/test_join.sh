@@ -22,6 +22,13 @@ assert_contains "$(KIND_CPUS=3 worker_run_args w img | tr '\n' ' ')" "--cpus 3" 
 assert_contains "$(worker_kubelet_args)" "--fail-swap-on=false" "kubelet tolerates host swap"
 assert_contains "$(worker_kubelet_args)" "KubeletInUserNamespace=true" "kubelet tolerates denied sysctls"
 
+# kubeadm's kernel-config check cannot work inside a container on distro kernels
+j="$(worker_join_command "kubeadm join 10.0.0.5:30443 --token abc.def --discovery-token-ca-cert-hash sha256:123")"
+assert_contains "$j" "kubeadm join 10.0.0.5:30443 --token abc.def" "the original join command is kept"
+assert_contains "$j" "--ignore-preflight-errors=SystemVerification" "SystemVerification is skipped (as kind does for its nodes)"
+assert_eq "1" "$(grep -o -- '--ignore-preflight-errors' <<<"$(worker_join_command "$j")" | wc -l)" "applying it twice does not duplicate the flag"
+assert_eq "0" "$(grep -c -- 'Swap' <<<"$j")" "only the check that cannot work is ignored (swap is handled by the kubelet args)"
+
 # stale pid handling
 d="$(mktemp -d)"
 echo 999999 >"$d/dead.pid"

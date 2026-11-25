@@ -62,6 +62,18 @@ worker_run_args() {
 # _pidfile_alive <pidfile>: the PID exists AND is one of our port-forwards, so a
 # reused PID (after a restart, or an unrelated process) is never reported alive
 # and never signalled.
+# worker_join_command <join_cmd>: the `kubeadm join ...` line plus --ignore-preflight-errors=
+# SystemVerification. That check reads the kernel config (/proc/config.gz, /boot/config-*,
+# /lib/modules/*/build/.config), none of which exists inside the container on a stock distro
+# kernel, and then fails on `modprobe configs`; kind skips it for its nodes for the same reason.
+# (The WSL kernel exposes /proc/config.gz, which is why it passed there.)
+worker_join_command() {
+  case "$1" in
+    *--ignore-preflight-errors=*) echo "$1" ;;
+    *) echo "$1 --ignore-preflight-errors=SystemVerification" ;;
+  esac
+}
+
 _pidfile_alive() {
   local pid
   [ -f "$1" ] || return 1
@@ -239,7 +251,7 @@ usercluster_join() {
   rm -rf "$scratch"
 
   echodate "Joining ${w}."
-  podman exec "$w" bash -c "$join_cmd"
+  podman exec "$w" bash -c "$(worker_join_command "$join_cmd")"
 }
 
 # teardown_user_clusters: removes every worker container (+ volume) and stops every

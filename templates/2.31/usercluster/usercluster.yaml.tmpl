@@ -1,0 +1,103 @@
+# Project, owner binding and a bringyourown Cluster in the existing seed.
+# Cluster spec: the proven BYO setup (cilium eBPF, NodePort exposure, konnectivity,
+# single-replica control plane components to save memory) from the earlier local setup.
+# Rendered by lib/usercluster.sh; tokens: __VAR_USERCLUSTER_NAME__ __VAR_USERCLUSTER_ID__
+# __VAR_USERCLUSTER_VERSION__ __SECRET_DASHBOARD_LOGIN_EMAIL__.
+apiVersion: kubermatic.k8c.io/v1
+kind: Project
+metadata:
+  name: kkplocalp1
+spec:
+  name: kkp-local
+---
+apiVersion: kubermatic.k8c.io/v1
+kind: UserProjectBinding
+metadata:
+  name: kkplocalb1
+spec:
+  group: owners-kkplocalp1
+  projectID: kkplocalp1
+  userEmail: __SECRET_DASHBOARD_LOGIN_EMAIL__
+---
+apiVersion: kubermatic.k8c.io/v1
+kind: Cluster
+metadata:
+  labels:
+    project-id: kkplocalp1
+  name: __VAR_USERCLUSTER_ID__
+spec:
+  auditLogging: {}
+  cloud:
+    bringyourown: {}
+    dc: byo-local
+    providerName: bringyourown
+  clusterNetwork:
+    dnsDomain: cluster.local
+    ipFamily: IPv4
+    ipvs:
+      strictArp: true
+    konnectivityEnabled: true
+    nodeCidrMaskSizeIPv4: 24
+    nodeLocalDNSCacheEnabled: true
+    pods:
+      cidrBlocks:
+      - 172.25.0.0/16
+    proxyMode: ebpf
+    services:
+      cidrBlocks:
+      - 10.240.16.0/20
+  cniPlugin:
+    type: cilium
+    version: 1.18.2
+  componentsOverride:
+    apiserver:
+      # 1 replica: with 2 the konnectivity-agent only reliably reaches one of the
+      # per-pod konnectivity-servers and the other burns CPU retrying.
+      replicas: 1
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+    controllerManager:
+      leaderElection: {}
+      replicas: 1
+    etcd:
+      clusterSize: 3
+      diskSize: 5Gi
+    konnectivityProxy: {}
+    nodePortProxyEnvoy:
+      resources: {}
+    prometheus: {}
+    scheduler:
+      leaderElection: {}
+      replicas: 1
+  containerRuntime: containerd
+  enableUserSSHKeyAgent: false
+  exposeStrategy: NodePort
+  features:
+    EtcdLauncher: true
+    OIDCKubeCfgEndpoint: true
+    OpenIDAuthPlugin: true
+    apiserverNetworkPolicy: true
+    etcdLauncher: true
+  humanReadableName: __VAR_USERCLUSTER_NAME__
+  kubelb:
+    enableGatewayAPI: false
+    enabled: false
+    useLoadBalancerClass: false
+  kubernetesDashboard: {}
+  kyverno:
+    enabled: false
+{{#IF USERCLUSTER_MLA}}
+  mla:
+    loggingEnabled: true
+    monitoringEnabled: true
+{{/IF}}
+  oidc: {}
+  opaIntegration:
+    webhookTimeoutSeconds: 10
+  pause: false
+  version: __VAR_USERCLUSTER_VERSION__

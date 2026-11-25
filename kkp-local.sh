@@ -9,7 +9,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -17,7 +17,7 @@ done
 CONFIG_FILE="${KKP_CONFIG_FILE:-${ROOT}/config.env}"
 SECRETS_FILE="${KKP_SECRETS_FILE:-${ROOT}/secrets/secrets.env}"
 KIND_CLUSTER_NAME="kkp-local"
-KUBECONFIG_FILE="${ROOT}/kkp-local-kubeconfig"
+KUBECONFIG_FILE="${KKP_KUBECONFIG_FILE:-${ROOT}/kkp-local-kubeconfig}"
 RENDERED_DIR="${ROOT}/.rendered"
 CACHE_DIR="${ROOT}/.cache"
 
@@ -158,10 +158,26 @@ cmd_status() {
   kubectl --kubeconfig "$KUBECONFIG_FILE" get pods -A --no-headers 2>/dev/null | grep -vcE ' (Running|Completed) ' | sed 's/^/Pods not Running\/Completed: /' || true
 }
 
-cmd_usercluster_create() { echo "cmd_usercluster_create: not implemented" >&2; return 1; }
+require_cluster() {
+  if [ ! -f "$KUBECONFIG_FILE" ]; then
+    echo "Error: no cluster found (${KUBECONFIG_FILE} missing); run '$0 up' first." >&2
+    return 1
+  fi
+}
+
+cmd_usercluster_create() {
+  require_cluster
+  # the owner binding needs DASHBOARD_LOGIN_EMAIL from the secrets file
+  preflight_secrets "$ROOT" "$SECRETS_FILE"
+  trap hand_back_files EXIT
+  usercluster_create "$KUBECONFIG_FILE" "$1"
+}
 cmd_usercluster_join() { echo "cmd_usercluster_join: not implemented" >&2; return 1; }
 cmd_usercluster_tunnels() { echo "cmd_usercluster_tunnels: not implemented" >&2; return 1; }
-cmd_usercluster_delete() { echo "cmd_usercluster_delete: not implemented" >&2; return 1; }
+cmd_usercluster_delete() {
+  require_cluster
+  usercluster_delete "$KUBECONFIG_FILE" "$1"
+}
 
 if [ "$1" = usercluster ]; then
   "cmd_usercluster_$2" "${@:3}"

@@ -33,6 +33,13 @@ assert_eq "static: yes" "$(cat "$tmp/o/b.yaml")" "plain files copied"
 unset HASH
 assert_fail "unset secret fails" render_templates "$tmp/t" "$tmp/o2"
 
+# --- __VAR_<NAME>__ (non-secret values)
+mkdir -p "$tmp/tv"
+printf 'name: __VAR_CLUSTER_NAME__\n' >"$tmp/tv/v.yaml.tmpl"
+CLUSTER_NAME=demo render_templates "$tmp/tv" "$tmp/ov"
+assert_eq "name: demo" "$(grep '^name' "$tmp/ov/v.yaml")" "__VAR_ token substituted"
+assert_fail "unset __VAR_ token fails" bash -c "source lib/common.sh; source lib/secrets.sh; unset CLUSTER_NAME; render_templates $tmp/tv $tmp/ov2"
+
 # --- C1: a user filling in only the assignments (comment keeps the word) loads
 sed "s/='CHANGEME'/='x'/" secrets/secrets.env.example >"$tmp/user.env"
 assert_ok "example filled by hand loads despite CHANGEME in comment" load_secrets "$tmp/user.env"

@@ -66,7 +66,7 @@ apply_conditionals() {
 
 # render_templates <tmpl_dir> <out_dir>: *.tmpl files are rendered (suffix
 # dropped), other files copied. __KKP_DOMAIN__ comes from $KKP_DOMAIN and
-# __SECRET_<NAME>__ from $<NAME>. {{#IF NAME}}...{{/IF}} line blocks are kept
+# __SECRET_<NAME>__ / __VAR_<NAME>__ from $<NAME>. {{#IF NAME}}...{{/IF}} line blocks are kept
 # only when $NAME is true (see apply_conditionals). Fails if a referenced variable is unset or a
 # __TOKEN__ remains.
 render_templates() {
@@ -85,7 +85,9 @@ render_templates() {
       if [ "$token" = "__KKP_DOMAIN__" ]; then
         var=KKP_DOMAIN
       else
-        var="${token#__SECRET_}"
+        var="${token#__}"
+        var="${var#SECRET_}"
+        var="${var#VAR_}"
         var="${var%__}"
       fi
       if [ -z "${!var:-}" ]; then
@@ -93,7 +95,7 @@ render_templates() {
         return 1
       fi
       content="${content//"$token"/"${!var}"}"
-    done < <(grep -oE '__(SECRET_[A-Z0-9_]+|KKP_DOMAIN)__' <<<"$content" | sort -u)
+    done < <(grep -oE '__((SECRET|VAR)_[A-Z0-9_]+|KKP_DOMAIN)__' <<<"$content" | sort -u)
     printf '%s\n' "$content" >"${out_dir}/${name%.tmpl}"
   done
 }

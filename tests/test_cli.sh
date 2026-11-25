@@ -40,11 +40,24 @@ for args in "usercluster" "usercluster bogus x" "usercluster create" "usercluste
 done
 
 # valid forms are dispatched to cmd_usercluster_<verb> (stubs until implemented)
-for args in "usercluster create demo" "usercluster join demo" "usercluster delete demo" "usercluster tunnels demo status"; do
+for args in "usercluster join demo" "usercluster tunnels demo status"; do
   # shellcheck disable=SC2086
   out="$(run $args)"
   assert_contains "$out" "cmd_usercluster_" "'${args}' reaches its handler"
 done
+# create/delete need a cluster: without a kubeconfig they say so, naming `up`
+for args in "usercluster create demo" "usercluster delete demo"; do
+  # shellcheck disable=SC2086
+  out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run $args)"; rc=$?
+  assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "'${args}' without a cluster exits non-zero"
+  assert_contains "$out" "up" "'${args}' without a cluster points at up"
+done
+# create needs the secrets (owner email): refuses before touching the cluster
+touch "$stubs/fake-kubeconfig"
+out="$(KKP_KUBECONFIG_FILE="$stubs/fake-kubeconfig" KKP_SECRETS_FILE=/nonexistent/secrets.env run usercluster create demo)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "create without secrets exits non-zero"
+assert_contains "$out" "secrets" "create without secrets names the secrets file"
+assert_eq "0" "$(find "$stubs" -name '*.called' | wc -l)" "no kind/podman call on the way"
 
 # I1: environment wins over config.env
 cfg="$(mktemp)"; printf 'VERSION=bogus\nRECREATE_CLUSTER=true\n' >"$cfg"

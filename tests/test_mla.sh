@@ -7,7 +7,7 @@ source "$(dirname "$0")/../lib/mla.sh"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"
-export KKP_DOMAIN=kkp.1.2.3.4.nip.io
+export KKP_DOMAIN=kkp.1.2.3.4.nip.io SEED_NAME=kubermatic
 
 # --- conditional blocks in render_templates
 mkdir -p "$tmp/t"
@@ -44,9 +44,17 @@ assert_contains "$(cat "$tmp/on/kubermatic.yaml")" "UserClusterMLA: true" "gate 
 assert_contains "$(cat "$tmp/on/seed.yaml")" "userClusterMLAEnabled: true" "seed MLA present when USERCLUSTER_MLA"
 assert_contains "$(cat "$tmp/on/helm-values.yaml")" "id: grafana_user_self" "user-cluster dex client present"
 assert_contains "$(cat "$tmp/on/helm-values.yaml")" "id: prometheus" "seed dex client present"
-for h in grafana alertmanager prometheus grafana-user alertmanager-user; do
+for h in grafana alertmanager prometheus; do
   assert_contains "$(cat "$tmp/on/helm-values.yaml")" "https://${h}.kkp.1.2.3.4.nip.io/oauth/callback" "dex redirect URI for ${h}"
 done
+# the dashboard builds the user-cluster MLA URLs as <prefix>.<seed name>.<domain>
+for h in grafana-user alertmanager-user; do
+  assert_contains "$(cat "$tmp/on/helm-values.yaml")" "https://${h}.kubermatic.kkp.1.2.3.4.nip.io/oauth/callback" "dex redirect URI for ${h} includes the seed name"
+  assert_contains "$(cat "$tmp/on/values-usercluster-mla.yaml")" "host: \"${h}.kubermatic.kkp.1.2.3.4.nip.io\"" "IAP host for ${h} includes the seed name"
+  assert_contains "$(cat "$tmp/on/settings.yaml")" "https://${h}.kubermatic.kkp.1.2.3.4.nip.io" "custom link for ${h} includes the seed name"
+  assert_eq "0" "$(cat "$tmp/on/helm-values.yaml" "$tmp/on/values-usercluster-mla.yaml" "$tmp/on/settings.yaml" | grep -c "${h}\.kkp\.1\.2\.3\.4")" "no ${h} URL without the seed name"
+done
+assert_contains "$(cat "$tmp/on/seed.yaml")" "name: ${SEED_NAME}" "the Seed resource carries the same name the URLs use"
 assert_eq "0" "$(grep -c 'oauth2/callback' "$tmp/on/helm-values.yaml")" "no wrong /oauth2/callback URIs"
 assert_contains "$(cat "$tmp/on/helm-values.yaml")" "https://grafana.kkp.1.2.3.4.nip.io/oauth/callback" "redirect URI is port-free and matches oauth2-proxy's /oauth/callback"
 assert_contains "$(cat "$tmp/on/values-seed-mla.yaml")" "client_id: prometheus" "seed IAP deployment"

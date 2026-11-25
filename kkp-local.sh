@@ -78,6 +78,10 @@ if [ -f "$CONFIG_FILE" ]; then
   set +a
 fi
 RECREATE_CLUSTER="${RECREATE_CLUSTER:-true}"
+# The Seed resource name (templates/2.31/seed.yaml.tmpl). The dashboard builds the user-cluster MLA
+# URLs as <prefix>.<seed name>.<domain>, so the templates use it in those hostnames.
+SEED_NAME=kubermatic
+export SEED_NAME
 # the kind node publishes these host ports (default 80/443; see README: reverse proxy)
 export KKP_HOST_HTTP_PORT="${HOST_HTTP_PORT:-${KKP_HOST_HTTP_PORT:-80}}"
 export KKP_HOST_HTTPS_PORT="${HOST_HTTPS_PORT:-${KKP_HOST_HTTPS_PORT:-443}}"
@@ -166,7 +170,7 @@ KKP ${VERSION} is up.
   Kubeconfig: ${KUBECONFIG_FILE}
 EOT
   if ! ports_are_default "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT"; then
-    proxy_hint "$KKP_DOMAIN" "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT" "$(detect_ip)" "$SEED_MLA" "$USERCLUSTER_MLA"
+    proxy_hint "$KKP_DOMAIN" "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT" "$(detect_ip)" "$SEED_MLA" "$USERCLUSTER_MLA" "$SEED_NAME"
   fi
   if [ -n "$USERCLUSTER" ]; then
     echo "  User cluster '${USERCLUSTER}': kubectl --kubeconfig ${ROOT}/${USERCLUSTER}-admin.kubeconfig get nodes"

@@ -51,7 +51,7 @@ assert_ok "example filled by hand loads despite CHANGEME in comment" load_secret
 # --- shipped templates render cleanly with the example secrets
 sed "s/CHANGEME/x/" secrets/secrets.env.example >"$tmp/ex.env"
 assert_ok "example secrets load" load_secrets "$tmp/ex.env"
-export KKP_DOMAIN=kkp.1.2.3.4.nip.io
+export KKP_DOMAIN=kkp.1.2.3.4.nip.io SEED_NAME=kubermatic
 assert_ok "shipped templates render" render_templates templates/2.31 "$tmp/r"
 assert_eq "0" "$(grep -rc '__[A-Z_]*__' "$tmp/r" | awk -F: '{s+=$2} END {print s}')" "no tokens left"
 assert_contains "$(cat "$tmp/r/helm-values.yaml")" "nodePort: 30443" "gateway nodeport pinned"

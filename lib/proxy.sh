@@ -12,16 +12,17 @@ ports_are_default() {
   [ "$1" = 80 ] && [ "$2" = 443 ]
 }
 
-# proxy_hint <domain> <http_port> <https_port> <backend_ip> <seed_mla> <usercluster_mla>
-# Prints what to configure in the reverse proxy. The Gateway's listeners are bound to the
+# proxy_hint <domain> <http_port> <https_port> <backend_ip> <seed_mla> <usercluster_mla> <seed_name>
+# Prints what to configure in the reverse proxy. (The dashboard builds the user-cluster MLA URLs
+# as <prefix>.<seed name>.<domain>, hence the seed name in those two hostnames.) The Gateway's listeners are bound to the
 # hostname (pkg/controller/operator/master/resources/kubermatic/gateway.go), so the proxy must
 # send it as SNI; the certificate behind it comes from the local CA, so it must not be verified
 # (the proxy serves its own, real certificate to browsers).
 proxy_hint() {
-  local domain="$1" http="$2" https="$3" ip="$4" seed="$5" ucl="$6" h
+  local domain="$1" http="$2" https="$3" ip="$4" seed="$5" ucl="$6" seedname="$7" h
   local -a hosts=("$domain")
   if [ "$seed" = true ]; then hosts+=("grafana.${domain}" "prometheus.${domain}" "alertmanager.${domain}"); fi
-  if [ "$ucl" = true ]; then hosts+=("grafana-user.${domain}" "alertmanager-user.${domain}"); fi
+  if [ "$ucl" = true ]; then hosts+=("grafana-user.${seedname}.${domain}" "alertmanager-user.${seedname}.${domain}"); fi
   cat <<EOT
 
 Reverse proxy: KKP listens on ${ip}:${https} (HTTPS) and ${ip}:${http} (HTTP), not on 80/443.

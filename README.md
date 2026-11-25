@@ -80,7 +80,8 @@ USERCLUSTER_K8S_VERSION=   # optional; default: newest offered patch of the kind
 ```
 Either MLA switch needs the six commented IAP keys in `secrets/secrets.env`
 filled in (`up` names any that are missing). UIs: `grafana.`, `prometheus.`,
-`alertmanager.`, `grafana-user.`, `alertmanager-user.` plus the domain, all behind
+`alertmanager.` plus the domain, and `grafana-user.`, `alertmanager-user.` plus
+`<seed name>.<domain>` (seed name `kubermatic`; the dashboard builds those two), all behind
 dex via IAP. Footprint and tuning: [docs/memory-budget.md](docs/memory-budget.md)
 (full stack plus base is about 4.5 GB working set; `up` warns, never refuses,
 when memory looks short).
@@ -118,7 +119,7 @@ HOST_HTTPS_PORT=18443
 DOMAIN=kkp.lab.example.com      # required: the public name the proxy serves on 443
 ```
 The proxy forwards `https://kkp.lab.example.com` (and, with the MLA switches on, `grafana.`,
-`prometheus.`, `alertmanager.`, `grafana-user.`, `alertmanager-user.` plus the domain) to
+`prometheus.`, `alertmanager.` in front of the domain, and `grafana-user.` / `alertmanager-user.` in front of `<seed name>.<domain>`, e.g. `grafana-user.kubermatic.kkp.lab.example.com`) to
 `https://<machine-ip>:18443`. `up` prints the exact list. Each proxy host needs Websockets on, SNI
 sent upstream (`proxy_ssl_server_name on; proxy_ssl_name $host;`, because the Gateway listener is
 bound to the hostname) and no upstream certificate verification (it is signed by the local CA); the

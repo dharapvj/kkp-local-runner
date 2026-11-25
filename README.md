@@ -65,9 +65,11 @@ Not included: velero and metrics-server (no installer command deploys them).
 kubectl --kubeconfig ./<name>-admin.kubeconfig get nodes
 ```
 The worker's kubelet is the kind node's version, so the cluster version must satisfy
-`kubelet minor <= cluster minor <= kubelet minor + 3` (checked before anything is created).
+`kubelet minor <= cluster minor <= kubelet minor + 3` (checked before anything is created). A re-run keeps an existing cluster's version
+(e.g. after you upgraded it) unless `USERCLUSTER_K8S_VERSION` is set.
 Joining needs rootful podman, `/sys/fs/bpf` mounted and unlimited memlock (cilium eBPF).
-Tunnels (apiserver, konnectivity) last for the session; after a WSL restart run
+Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
+`/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a WSL restart run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
 
 ## Customizing

@@ -7,7 +7,7 @@ source "$(dirname "$0")/../lib/worker.sh"
 
 assert_eq "kkp-worker-demo" "$(worker_name demo)" "worker container name"
 assert_eq "/tmp/x/demo" "$(KKP_STATE_DIR=/tmp/x tunnel_state_dir demo)" "state dir honours KKP_STATE_DIR"
-assert_eq "/tmp/kkp-local-tunnels/demo" "$(unset KKP_STATE_DIR; tunnel_state_dir demo)" "default state dir"
+assert_eq "/run/kkp-local-tunnels/demo" "$(unset KKP_STATE_DIR; tunnel_state_dir demo)" "default state dir is root-only tmpfs"
 
 assert_contains "$(worker_containerd_config)" 'endpoint = ["http://kind-registry-quay:5000"]' "worker uses the same registry mirrors as the kind node"
 
@@ -22,10 +22,16 @@ assert_contains "$(worker_kubelet_args)" "KubeletInUserNamespace=true" "kubelet 
 # stale pid handling
 d="$(mktemp -d)"
 echo 999999 >"$d/dead.pid"
-echo $$ >"$d/live.pid"
+# a process that looks like our tunnel (argv contains port-forward)
+bash -c 'exec -a "kubectl port-forward svc/x" sleep 60' & tpid=$!
+sleep 0.3
+echo "$tpid" >"$d/live.pid"
+# a live but UNRELATED process (the test shell): PID reuse must not count as a tunnel
+echo $$ >"$d/reused.pid"
 tunnel_cleanup_stale "$d" >/dev/null
 assert_eq "no" "$([ -f "$d/dead.pid" ] && echo yes || echo no)" "dead pid file removed"
-assert_eq "yes" "$([ -f "$d/live.pid" ] && echo yes || echo no)" "live pid file kept"
+assert_eq "yes" "$([ -f "$d/live.pid" ] && echo yes || echo no)" "live tunnel pid file kept"
+assert_eq "no" "$([ -f "$d/reused.pid" ] && echo yes || echo no)" "pid file of an unrelated process (PID reuse) removed"
 assert_ok "pid alive helper true for live" _pidfile_alive "$d/live.pid"
 assert_fail "pid alive helper false for missing" _pidfile_alive "$d/none.pid"
 
@@ -34,5 +40,19 @@ echo 999999 >"$d/dead.pid"
 out="$(tunnels_status_dir "$d")"
 assert_contains "$out" "live: RUNNING" "status lists running tunnel"
 assert_contains "$out" "dead: STALE" "status flags stale tunnel"
-rm -rf "$d"
+# tunnels_stop never signals an unrelated process whose PID was reused
+echo $$ >"$d/reused.pid"
+tunnels_stop "" x >/dev/null 2>&1
+KKP_STATE_DIR="$(dirname "$d")" tunnels_stop "" "$(basename "$d")" >/dev/null 2>&1
+assert_eq "yes" "$(kill -0 $$ 2>/dev/null && echo yes || echo no)" "unrelated process survives tunnels_stop"
+assert_eq "no" "$(kill -0 "$tpid" 2>/dev/null && echo yes || echo no)" "real tunnel process is stopped"
+
+# state dir safety: refuse a directory owned by someone else / group-or-world accessible
+sd="$(mktemp -d)"; chmod 755 "$sd"
+KKP_STATE_DIR="$sd" ensure_state_dir demo >/dev/null 2>&1
+assert_eq "700" "$(stat -c %a "$sd/demo")" "state dir created 700"
+assert_ok "own 700 dir accepted" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
+chmod 777 "$sd/demo"
+assert_fail "world-writable state dir refused" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
+rm -rf "$d" "$sd"
 finish

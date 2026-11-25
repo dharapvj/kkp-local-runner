@@ -16,9 +16,24 @@ KKP_WORKER_BASE_IMAGE="${KKP_WORKER_BASE_IMAGE:-docker.io/kindest/base:v20260601
 
 worker_name() { echo "kkp-worker-$1"; }
 
-# tunnel_state_dir <name>: PID/log files. Survives nothing across WSL restarts
-# (by design); `usercluster tunnels <name> start` recreates them.
-tunnel_state_dir() { echo "${KKP_STATE_DIR:-/tmp/kkp-local-tunnels}/$1"; }
+# tunnel_state_dir <name>: PID/log files. /run is a root-only tmpfs, cleared at boot:
+# nothing survives a WSL restart (by design); `usercluster tunnels <name> start`
+# recreates them, and stale PIDs from before a restart can never be reused.
+tunnel_state_dir() { echo "${KKP_STATE_DIR:-/run/kkp-local-tunnels}/$1"; }
+
+# ensure_state_dir <name>: creates the state dir 700 and refuses one that belongs to
+# someone else or is group/world accessible (root writes logs and kills PIDs from it).
+ensure_state_dir() {
+  local dir
+  dir="$(tunnel_state_dir "$1")"
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$dir" && chmod 700 "$dir" || return 1
+  fi
+  if [ "$(stat -c %u "$dir")" != "$(id -u)" ] || [ "$(stat -c %a "$dir")" != 700 ]; then
+    echodate "Error: ${dir} must be owned by $(id -un) with mode 700; refusing to use it." >&2
+    return 1
+  fi
+}
 
 # Same mirror config as the kind node: the worker never goes through
 # `kind create cluster`, so it would otherwise pull straight from the internet.
@@ -42,8 +57,16 @@ worker_run_args() {
     "$image"
 }
 
+# _pidfile_alive <pidfile>: the PID exists AND is one of our port-forwards, so a
+# reused PID (after a restart, or an unrelated process) is never reported alive
+# and never signalled.
 _pidfile_alive() {
-  [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null
+  local pid
+  [ -f "$1" ] || return 1
+  pid="$(cat "$1")"
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
+  tr '\0' ' ' <"/proc/${pid}/cmdline" 2>/dev/null | grep -q 'port-forward'
 }
 
 # tunnel_cleanup_stale <state_dir>: removes PID files whose process is gone.
@@ -97,8 +120,8 @@ tunnels_start() {
   local kubeconfig="$1" name="$2" id ns dir apiport konport
   id="$(cluster_id_for "$name")"
   ns="cluster-${id}"
+  ensure_state_dir "$name" || return 1
   dir="$(tunnel_state_dir "$name")"
-  mkdir -p "$dir"
   tunnel_cleanup_stale "$dir"
   apiport="$(kubectl --kubeconfig "$kubeconfig" get cluster "$id" -o jsonpath='{.status.address.port}')"
   konport="$(kubectl --kubeconfig "$kubeconfig" get svc konnectivity-server -n "$ns" -o jsonpath='{.spec.ports[0].nodePort}')"

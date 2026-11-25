@@ -28,7 +28,8 @@ assert_eq "ensure:monitoring seed-mla ensure:mla usercluster-mla kubectl:--kubec
 tmp="$(mktemp -d)"
 printf '#!/bin/sh\ncase "$1" in ps) printf "kkp-worker-a\\nkkp-worker-b\\n" ;; *) echo "$@" >> "%s/podman.calls" ;; esac\n' "$tmp" >"$tmp/podman"; chmod +x "$tmp/podman"
 mkdir -p "$tmp/state/a"
-sleep 60 & pid=$!
+bash -c 'exec -a "kubectl port-forward svc/x" sleep 60' & pid=$!
+sleep 0.3
 echo "$pid" >"$tmp/state/a/apiserver.pid"
 PATH="$tmp:$PATH" KKP_STATE_DIR="$tmp/state" teardown_user_clusters >/dev/null 2>&1
 assert_contains "$(cat "$tmp/podman.calls")" "rm -f kkp-worker-a" "worker a container removed"

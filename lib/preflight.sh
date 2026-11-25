@@ -9,6 +9,9 @@ preflight_config() {
     return 1
   fi
   classify_version "$VERSION" >/dev/null || return 1
+  if [ -n "${USERCLUSTER:-}" ]; then
+    valid_cluster_name "$USERCLUSTER" || { echo "Error: USERCLUSTER is not a valid cluster name." >&2; return 1; }
+  fi
 }
 
 # preflight_secrets <root> <secrets_file>: secret-bearing paths must be

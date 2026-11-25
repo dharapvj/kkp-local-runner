@@ -3,6 +3,17 @@
 # requires lib/common.sh and lib/secrets.sh, and $ROOT (repo root) for templates.
 # Findings behind the version logic: docs/spike-usercluster.md.
 
+# valid_cluster_name <name>: lowercase alphanumerics and '-', 1-32 chars, starting
+# and ending alphanumeric. The name becomes a container name/hostname, a node name,
+# a file name and a YAML scalar, so it is restricted up front.
+valid_cluster_name() {
+  if [[ "$1" =~ ^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$ ]]; then
+    return 0
+  fi
+  echo "Error: invalid cluster name '${1}': use lowercase letters, digits and '-' (1-32 chars, starting and ending alphanumeric)." >&2
+  return 1
+}
+
 # cluster_id_for <name>: deterministic 10-char [a-z0-9] KKP cluster id.
 cluster_id_for() {
   local hex
@@ -26,6 +37,22 @@ _minor() {
   echo "${v%%.*}"
 }
 
+# check_skew <kubelet_version> <cluster_version>: the worker's kubelet may not be
+# newer than the apiserver and may lag by at most 3 minors.
+check_skew() {
+  local kubelet="$1" version="$2" km rm
+  km="$(_minor "$kubelet")"
+  rm="$(_minor "$version")"
+  if [ "$rm" -lt "$km" ]; then
+    echo "Error: ${version} is older than the kubelet (${kubelet}) the worker will run; it must not be newer than the apiserver." >&2
+    return 1
+  fi
+  if [ "$rm" -gt $((km + 3)) ]; then
+    echo "Error: ${version} is more than 3 minors newer than the kubelet (${kubelet})." >&2
+    return 1
+  fi
+}
+
 # pick_k8s_version <kubelet_version> <requested|""> <offered...>: prints the
 # Kubernetes version for the cluster. The worker's kubelet may not be newer than
 # the apiserver and may lag by at most 3 minors, so
@@ -41,15 +68,7 @@ pick_k8s_version() {
       echo "Error: ${requested} is not offered by this KKP (see docs/spike-usercluster.md)." >&2
       return 1
     fi
-    rm="$(_minor "$requested")"
-    if [ "$rm" -lt "$km" ]; then
-      echo "Error: ${requested} is older than the kubelet (${kubelet}) the worker will run; it must not be newer than the apiserver." >&2
-      return 1
-    fi
-    if [ "$rm" -gt $((km + 3)) ]; then
-      echo "Error: ${requested} is more than 3 minors newer than the kubelet (${kubelet})." >&2
-      return 1
-    fi
+    check_skew "$kubelet" "$requested" || return 1
     echo "$requested"
     return 0
   fi
@@ -76,12 +95,18 @@ usercluster_render() {
 # offered_versions <kubeconfig> <name>: the versions the cluster webhook accepts,
 # learned from the rejection of a deliberately invalid one (server-side dry run).
 offered_versions() {
-  local kubeconfig="$1" name="$2" probe out
+  local kubeconfig="$1" name="$2" probe out versions
   probe="$(mktemp -d)"
-  usercluster_render "$name" v0.0.1 "$probe" || { rm -rf "$probe"; return 1; }
+  # A throwaway name keeps the probe on the webhook's CREATE path even when the
+  # real cluster already exists (an update would be validated differently).
+  usercluster_render kkp-probe v0.0.1 "$probe" || { rm -rf "$probe"; return 1; }
   out="$(kubectl --kubeconfig "$kubeconfig" apply --dry-run=server -f "${probe}/usercluster.yaml" 2>&1 || true)"
   rm -rf "$probe"
-  parse_supported_versions "$out"
+  versions="$(parse_supported_versions "$out")"
+  if [ -z "$versions" ]; then
+    echodate "Error: could not read the supported versions from the cluster webhook; it said: ${out}" >&2
+  fi
+  [ -z "$versions" ] || echo "$versions"
 }
 
 # wait_cluster_running <kubeconfig> <cluster_id> <timeout_seconds>
@@ -99,12 +124,20 @@ wait_cluster_running() {
 
 # usercluster_create <kubeconfig> <name>
 usercluster_create() {
-  local kubeconfig="$1" name="$2" kubelet version out id
+  local kubeconfig="$1" name="$2" kubelet version out id existing
   local -a offered
   kubelet="$(kubectl --kubeconfig "$kubeconfig" get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}')" || return 1
-  mapfile -t offered < <(offered_versions "$kubeconfig" "$name")
-  version="$(pick_k8s_version "$kubelet" "${USERCLUSTER_K8S_VERSION:-}" "${offered[@]}")" || return 1
   id="$(cluster_id_for "$name")"
+  # A re-run must not reset a cluster that was upgraded (e.g. from the dashboard):
+  # keep its version unless one was requested explicitly.
+  existing="$(kubectl --kubeconfig "$kubeconfig" get cluster "$id" -o jsonpath='{.spec.version}' 2>/dev/null || true)"
+  if [ -n "$existing" ] && [ -z "${USERCLUSTER_K8S_VERSION:-}" ]; then
+    check_skew "$kubelet" "$existing" || return 1
+    version="$existing"
+  else
+    mapfile -t offered < <(offered_versions "$kubeconfig" "$name")
+    version="$(pick_k8s_version "$kubelet" "${USERCLUSTER_K8S_VERSION:-}" "${offered[@]}")" || return 1
+  fi
   out="$(mktemp -d)"
   usercluster_render "$name" "$version" "$out" || { rm -rf "$out"; return 1; }
   echodate "Creating user cluster '${name}' (id ${id}, Kubernetes ${version}, kubelet ${kubelet})."

@@ -2,6 +2,7 @@
 #
 # Local KKP (2.31+) on kind via kubermatic-installer. See README.md.
 #   ./kkp-local.sh up|down|status
+#   ./kkp-local.sh usercluster create|join|delete|tunnels <name> ...
 
 set -euo pipefail
 umask 077
@@ -34,9 +35,13 @@ case "${1:-}" in
   up | down | status) [ $# -eq 1 ] || usage ;;
   usercluster)
     case "${2:-}" in
-      create | join | delete) [ $# -eq 3 ] || usage ;;
+      create | join | delete)
+        [ $# -eq 3 ] || usage
+        valid_cluster_name "$3" || exit 1
+        ;;
       tunnels)
         [ $# -eq 4 ] || usage
+        valid_cluster_name "$3" || exit 1
         case "$4" in start | stop | status) ;; *) usage ;; esac
         ;;
       *) usage ;;
@@ -47,7 +52,7 @@ esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a

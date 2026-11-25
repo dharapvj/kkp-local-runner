@@ -1,5 +1,5 @@
 #! /bin/bash
-# shellcheck disable=SC2034
+# shellcheck disable=SC2034,SC2317  # SC2317: the kubectl stubs are called indirectly
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/../lib/common.sh"
 source "$(dirname "$0")/../lib/secrets.sh"
@@ -52,6 +52,41 @@ assert_contains "$(cat "$tmp/r2/usercluster.yaml")" "loggingEnabled: true" "MLA 
 if python3 -c "
 import yaml
 list(yaml.safe_load_all(open('$tmp/r2/usercluster.yaml')))"; then echo "  ok: rendered YAML is valid"; else echo "  FAIL: invalid YAML"; FAILED=1; fi
+
+# --- check_skew <kubelet> <version>
+assert_ok "same minor ok" check_skew v1.33.1 v1.33.13
+assert_ok "+3 minors ok" check_skew v1.33.1 v1.36.2
+assert_fail "older minor refused" check_skew v1.33.1 v1.32.9
+assert_fail "+4 minors refused" check_skew v1.33.1 v1.37.2
+
+# --- usercluster_create on an EXISTING cluster keeps its version and never probes
+calls="$tmp/kubectl.calls"; : >"$calls"
+kubectl() {
+  echo "$*" >>"$calls"
+  case "$*" in
+    *"get nodes"*) printf 'v1.33.1' ;;
+    *"get cluster"*"spec.version"*) printf 'v1.34.2' ;;
+    *"get cluster"*"status.phase"*) printf 'Running' ;;
+    *"apply --dry-run=server"*) echo "PROBE-CALLED" >>"$calls" ;;
+    *"apply -f"*) f="${!#}"; cp "$f" "$tmp/applied.yaml" ;;
+  esac
+  return 0
+}
+(unset USERCLUSTER_K8S_VERSION; usercluster_create /kc demo >/dev/null 2>&1)
+assert_contains "$(cat "$tmp/applied.yaml")" "version: v1.34.2" "re-run keeps the existing cluster version"
+assert_eq "0" "$(grep -c PROBE-CALLED "$calls")" "no webhook probe for an existing cluster"
+
+# --- the probe uses a throwaway cluster name (always the CREATE path) and reports unparsable answers
+kubectl() {
+  case "$*" in
+    *"apply --dry-run=server"*) f="${!#}"; cp "$f" "$tmp/probe.yaml"; echo "Error: webhook said something unexpected" ;;
+  esac
+  return 0
+}
+err="$(offered_versions /kc demo 2>&1 >/dev/null)"
+assert_contains "$(cat "$tmp/probe.yaml")" "humanReadableName: kkp-probe" "probe renders a throwaway cluster, not the real one"
+assert_contains "$err" "unexpected" "unparsable webhook answer is shown"
+unset -f kubectl
 
 rm -rf "$tmp"
 finish

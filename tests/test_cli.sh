@@ -59,6 +59,29 @@ out="$(VERSION=v2.31.4 KKP_CONFIG_FILE="$cfg" KKP_SECRETS_FILE=/nonexistent/secr
 assert_contains "$out" "secrets" "env VERSION overrides config.env VERSION"
 rm -f "$cfg"
 
+# I1 (phase 2): environment wins for the new switches too
+base_secrets="$(mktemp)"
+printf "DASHBOARD_LOGIN_EMAIL=a@b.c\nDEX_STATIC_PASSWORD_HASH=x\nDEX_KUBERMATIC_CLIENT_SECRET=x\nDEX_ISSUER_CLIENT_SECRET=x\nISSUER_COOKIE_KEY=x\nSERVICE_ACCOUNT_KEY=x\n" >"$base_secrets"
+cfg="$(mktemp)"; printf 'SEED_MLA=true\nUSERCLUSTER=fromconfig\n' >"$cfg"
+out="$(VERSION=v2.31.4 KKP_CONFIG_FILE="$cfg" KKP_SECRETS_FILE="$base_secrets" run up)"
+assert_contains "$out" "DEX_IAP_GRAFANA_SECRET" "control: SEED_MLA=true from config.env demands the IAP secrets"
+out="$(VERSION=v2.31.4 SEED_MLA=false KKP_CONFIG_FILE="$cfg" KKP_SECRETS_FILE="$base_secrets" run up)"
+assert_eq "0" "$(grep -c DEX_IAP_GRAFANA_SECRET <<<"$out")" "SEED_MLA=false in the environment overrides config.env"
+out="$(VERSION=v2.31.4 SEED_MLA=false USERCLUSTER="" KKP_CONFIG_FILE="$cfg" KKP_SECRETS_FILE="$base_secrets" run up)"
+assert_eq "0" "$(grep -c fromconfig <<<"$out")" "empty USERCLUSTER in the environment overrides config.env"
+rm -f "$cfg" "$base_secrets"
+
+rm -f "$stubs"/*.called
+# I3: cluster names are validated before anything happens
+for bad in "Demo" "my_cluster" "../x" "a b" "-lead" "trail-" "$(printf 'a%.0s' $(seq 1 40))"; do
+  out="$(KKP_KUBECONFIG_FILE="$stubs/fake-kubeconfig" run usercluster create "$bad")"; rc=$?
+  assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "name '${bad:0:12}' rejected"
+  assert_contains "$out" "invalid" "name '${bad:0:12}' says invalid"
+done
+out="$(VERSION=v2.31.4 USERCLUSTER=Bad_Name KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "USERCLUSTER" "bad USERCLUSTER in config is rejected in preflight"
+assert_eq "0" "$(find "$stubs" -name '*.called' | wc -l)" "no kind/podman call for bad names"
+
 # I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path
 printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"
 chmod +x "$stubs/sudo"

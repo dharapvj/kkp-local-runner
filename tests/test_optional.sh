@@ -12,8 +12,9 @@ rec() { echo "$*" >>"$calls_file"; }
 ensure_iap_ca_secret() { rec "ensure:$2"; }
 deploy_seed_mla() { sleep 0.3; rec "seed-mla"; return "${FAIL_SEED:-0}"; }
 deploy_usercluster_mla() { sleep 0.3; rec "usercluster-mla"; }
-usercluster_create() { rec "create:$2"; }
-usercluster_join() { rec "join:$2"; }
+usercluster_create() { sleep 0.3; rec "create:$2:mla=${USERCLUSTER_RENDER_MLA:-unset}"; return "${FAIL_CREATE:-0}"; }
+usercluster_join() { sleep 0.3; rec "join:$2"; }
+usercluster_enable_mla() { rec "enable-mla:$2"; }
 kubectl() { rec "kubectl:$*"; }
 
 run() { : >"$calls_file"; install_optional_parts /i /c /kc /r /r/custom >/dev/null 2>&1; echo "rc=$?"; tr '\n' ' ' <"$calls_file" | sed 's/ $//'; }
@@ -25,28 +26,50 @@ assert_eq "rc=0 ensure:monitoring seed-mla kubectl:--kubeconfig /kc apply -f /r/
 out="$(SEED_MLA=false USERCLUSTER_MLA=true USERCLUSTER="" run | tr '\n' ' ')"
 assert_eq "rc=0 ensure:mla usercluster-mla kubectl:--kubeconfig /kc apply -f /r/settings.yaml" "${out% }" "USERCLUSTER_MLA only"
 out="$(SEED_MLA=false USERCLUSTER_MLA=false USERCLUSTER=demo run | tr '\n' ' ')"
-assert_eq "rc=0 create:demo join:demo" "${out% }" "USERCLUSTER creates then joins, no stacks"
+assert_eq "rc=0 create:demo:mla=false join:demo" "${out% }" "USERCLUSTER alone: created (MLA deferred), joined, nothing to enable"
 
-# both stacks run concurrently: the CA secrets come first, both deploys overlap (0.3s each),
-# and settings + the user cluster only start after BOTH finished
+# stacks AND the user cluster run concurrently: CA secrets first, all three jobs overlap
+# (0.3s per step), MLA is enabled on the cluster and settings applied only after the stacks
 start=$SECONDS
 out="$(SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"
 took=$((SECONDS - start))
-lines="$(sed -n '1p' <<<"$out")"
+assert_eq "rc=0" "$(sed -n '1p' <<<"$out")" "stacks + cluster succeed"
 seq_="$(sed -n '2p' <<<"$out")"
-assert_eq "rc=0" "$lines" "both stacks + cluster succeed"
 assert_contains "$seq_" "ensure:monitoring ensure:mla" "CA secrets are created before any deploy"
-assert_contains "$seq_" "kubectl:--kubeconfig /kc apply -f /r/settings.yaml create:demo join:demo" "settings and user cluster come after both stacks"
-before_settings="${seq_%% kubectl:*}"
-assert_contains "$before_settings" "seed-mla" "seed-mla finished before settings"
-assert_contains "$before_settings" "usercluster-mla" "usercluster-mla finished before settings"
-assert_eq "1" "$([ "$took" -le 1 ] && echo 1 || echo 0)" "deploys overlap (took ${took}s for two 0.3s steps)"
+# the create/join chain is two 0.3s steps; with the stacks overlapping the whole thing stays near 0.6s
+assert_eq "1" "$([ "$took" -le 1 ] && echo 1 || echo 0)" "everything overlaps (took ${took}s for 0.3s steps and a 0.6s create+join chain)"
+assert_contains "$seq_" "create:demo:mla=false" "cluster created with MLA deferred (the stack is not up yet)"
+assert_contains "$seq_" "enable-mla:demo" "MLA enabled on the cluster afterwards"
+before="${seq_%%enable-mla:demo*}"
+for w in seed-mla usercluster-mla join:demo; do assert_contains "$before" "$w" "$w finished before MLA is enabled"; done
+assert_contains "$before" "kubectl:--kubeconfig /kc apply -f /r/settings.yaml" "settings applied before MLA is enabled"
+settings_prefix="${before%%kubectl:*}"
+for w in seed-mla usercluster-mla; do assert_contains "$settings_prefix" "$w" "settings come after $w finished"; done
 
-# a failing stack fails the whole step and the user cluster is NOT created
+# sequential escape hatch: the cluster only starts after the stacks finished
+out="$(PARALLEL_INSTALL=false SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"
+seq_="$(sed -n '2p' <<<"$out")"
+assert_eq "rc=0" "$(sed -n '1p' <<<"$out")" "sequential mode succeeds"
+assert_contains "$seq_" "kubectl:--kubeconfig /kc apply -f /r/settings.yaml create:demo" "sequential: settings, then the cluster"
+assert_contains "${seq_%%kubectl:*}" "seed-mla" "sequential: seed-mla before settings"
+assert_contains "${seq_%%kubectl:*}" "usercluster-mla" "sequential: usercluster-mla before settings"
+
+# without USERCLUSTER_MLA the cluster is not created deferred and nothing is enabled
+out="$(SEED_MLA=true USERCLUSTER_MLA=false USERCLUSTER=demo run)"
+assert_eq "0" "$(grep -c enable-mla <<<"$out")" "no MLA enabling when USERCLUSTER_MLA is off"
+
+# a failing stack: no MLA enabling, no settings; the cluster job still finishes cleanly
 out="$(FAIL_SEED=1 SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"
 assert_eq "rc=1" "$(sed -n '1p' <<<"$out")" "failure in one stack fails install_optional_parts"
-assert_eq "0" "$(grep -c 'create:' <<<"$out")" "no user cluster after a failed stack"
+assert_eq "0" "$(grep -c 'enable-mla' <<<"$out")" "no MLA enabling after a failed stack"
 assert_eq "0" "$(grep -c 'settings.yaml' <<<"$out")" "settings not applied after a failed stack"
+assert_contains "$out" "join:demo" "the cluster job was allowed to finish (no orphaned half-run)"
+
+# a failing cluster job: fails the step, no MLA enabling
+out="$(FAIL_CREATE=1 SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"
+assert_eq "rc=1" "$(sed -n '1p' <<<"$out")" "failed cluster creation fails install_optional_parts"
+assert_eq "0" "$(grep -c 'enable-mla' <<<"$out")" "no MLA enabling after a failed cluster"
+assert_eq "0" "$(grep -c 'join:' <<<"$out")" "no join after a failed create"
 
 # --- teardown_user_clusters: workers and tunnels go away
 tmp="$(mktemp -d)"

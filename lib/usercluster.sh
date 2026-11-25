@@ -88,6 +88,8 @@ usercluster_render() {
     export USERCLUSTER_NAME="$name" USERCLUSTER_ID
     USERCLUSTER_ID="$(cluster_id_for "$name")"
     export USERCLUSTER_VERSION="$version"
+    # USERCLUSTER_RENDER_MLA overrides USERCLUSTER_MLA for this render only (see usercluster_create)
+    USERCLUSTER_MLA="${USERCLUSTER_RENDER_MLA:-${USERCLUSTER_MLA:-false}}"
     render_templates "${ROOT}/templates/2.31/usercluster" "$out"
   )
 }
@@ -139,11 +141,23 @@ usercluster_create() {
     version="$(pick_k8s_version "$kubelet" "${USERCLUSTER_K8S_VERSION:-}" "${offered[@]}")" || return 1
   fi
   out="$(mktemp -d)"
-  usercluster_render "$name" "$version" "$out" || { rm -rf "$out"; return 1; }
+  # USERCLUSTER_RENDER_MLA=false defers MLA while the stacks are still installing; it only
+  # applies to a NEW cluster (re-applying a manifest without the block would switch MLA off).
+  local render_mla="${USERCLUSTER_RENDER_MLA:-}"
+  [ -z "$existing" ] || render_mla=""
+  USERCLUSTER_RENDER_MLA="$render_mla" usercluster_render "$name" "$version" "$out" || { rm -rf "$out"; return 1; }
   echodate "Creating user cluster '${name}' (id ${id}, Kubernetes ${version}, kubelet ${kubelet})."
   kubectl --kubeconfig "$kubeconfig" apply -f "${out}/usercluster.yaml" || { rm -rf "$out"; return 1; }
   rm -rf "$out"
   wait_cluster_running "$kubeconfig" "$id" "${USERCLUSTER_TIMEOUT_SECONDS:-900}"
+}
+
+# usercluster_enable_mla <kubeconfig> <name>: switches MLA on for an existing cluster (used when
+# it was created while the MLA stacks were still installing).
+usercluster_enable_mla() {
+  echodate "Enabling MLA on user cluster '${2}'."
+  kubectl --kubeconfig "$1" patch cluster "$(cluster_id_for "$2")" --type merge \
+    -p '{"spec":{"mla":{"loggingEnabled":true,"monitoringEnabled":true}}}'
 }
 
 # usercluster_delete <kubeconfig> <name>: worker and tunnels first (when the

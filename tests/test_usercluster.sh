@@ -76,6 +76,32 @@ kubectl() {
 assert_contains "$(cat "$tmp/applied.yaml")" "version: v1.34.2" "re-run keeps the existing cluster version"
 assert_eq "0" "$(grep -c PROBE-CALLED "$calls")" "no webhook probe for an existing cluster"
 
+# --- MLA deferral: a NEW cluster is rendered without MLA when asked, an existing one keeps the configured value
+kubectl() {
+  echo "$*" >>"$calls"
+  case "$*" in
+    *"get nodes"*) printf 'v1.33.1' ;;
+    *"get cluster"*"spec.version"*) printf '%s' "${EXISTING_VERSION:-}" ;;
+    *"get cluster"*"status.phase"*) printf 'Running' ;;
+    *"apply --dry-run=server"*) printf 'supported values: "1.33.0", "1.33.13"' ;;
+    *"apply -f"*) f="${!#}"; cp "$f" "$tmp/applied2.yaml" ;;
+  esac
+  return 0
+}
+: >"$calls"
+(unset EXISTING_VERSION; USERCLUSTER_MLA=true USERCLUSTER_RENDER_MLA=false usercluster_create /kc demo >/dev/null 2>&1)
+assert_eq "0" "$(grep -c loggingEnabled "$tmp/applied2.yaml")" "new cluster + deferral: no MLA block yet"
+(EXISTING_VERSION=v1.33.13 USERCLUSTER_MLA=true USERCLUSTER_RENDER_MLA=false usercluster_create /kc demo >/dev/null 2>&1)
+assert_contains "$(cat "$tmp/applied2.yaml")" "loggingEnabled: true" "existing cluster: the configured MLA is kept (no flap)"
+(unset EXISTING_VERSION; USERCLUSTER_MLA=true usercluster_create /kc demo >/dev/null 2>&1)
+assert_contains "$(cat "$tmp/applied2.yaml")" "loggingEnabled: true" "standalone create (stacks already there): MLA on at creation"
+: >"$calls"
+usercluster_enable_mla /kc demo >/dev/null 2>&1
+assert_contains "$(cat "$calls")" "patch cluster $(cluster_id_for demo) --type merge" "enable-mla patches the cluster"
+assert_contains "$(cat "$calls")" '"loggingEnabled":true' "patch enables logging"
+assert_contains "$(cat "$calls")" '"monitoringEnabled":true' "patch enables monitoring"
+unset -f kubectl
+
 # --- the probe uses a throwaway cluster name (always the CREATE path) and reports unparsable answers
 kubectl() {
   case "$*" in

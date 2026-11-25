@@ -85,9 +85,11 @@ dex via IAP. Footprint and tuning: [docs/memory-budget.md](docs/memory-budget.md
 (full stack plus base is about 4.5 GB working set; `up` warns, never refuses,
 when memory looks short).
 
-When both MLA switches are on, the two stacks are installed **at the same time**
-(output is prefixed `[seed-mla]` / `[usercluster-mla]`); if either fails nothing after
-them (settings, user cluster) runs. This shortens the install but raises peak CPU/memory.
+When both MLA switches are on, the two stacks are installed **at the same time**, and so is
+the user cluster (`[seed-mla]`, `[usercluster-mla]`, `[usercluster]` output prefixes): the cluster does
+not need the stacks, so it is created without MLA and MLA is switched on once the stacks are up.
+If a stack fails, nothing that depends on it runs. This shortens the install but raises the
+CPU/memory peak: `PARALLEL_INSTALL=false` runs the cluster after the stacks instead.
 
 Not included: velero and metrics-server (no installer command deploys them).
 

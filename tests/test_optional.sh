@@ -52,6 +52,9 @@ out="$(PARALLEL_INSTALL=false SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=dem
 seq_="$(sed -n '2p' <<<"$out")"
 assert_eq "rc=0" "$(sed -n '1p' <<<"$out")" "sequential mode succeeds"
 assert_contains "$seq_" "kubectl:--kubeconfig /kc apply -f /r/settings.yaml create:demo" "sequential: settings, then the cluster"
+assert_contains "$seq_" "join:demo mla-tunnel:demo" "sequential: the MLA gateway tunnel is added after the join (the service may appear a moment late)"
+out="$(PARALLEL_INSTALL=false SEED_MLA=true USERCLUSTER_MLA=false USERCLUSTER=demo run)"
+assert_eq "0" "$(grep -c mla-tunnel <<<"$out")" "sequential without USERCLUSTER_MLA: no MLA tunnel"
 assert_contains "${seq_%%kubectl:*}" "seed-mla" "sequential: seed-mla before settings"
 assert_contains "${seq_%%kubectl:*}" "usercluster-mla" "sequential: usercluster-mla before settings"
 

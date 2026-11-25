@@ -64,6 +64,9 @@ install_optional_parts() {
       fi
     else
       usercluster_create "$kubeconfig" "$cluster" && usercluster_join "$kubeconfig" "$cluster" || rc=1
+      # MLA is already on at creation here, but its gateway service can appear after the join's
+      # tunnels started: add that tunnel (warning only)
+      if [ "$rc" = 0 ] && [ "$ucl" = true ]; then tunnels_add_mla_gateway "$kubeconfig" "$cluster" || true; fi
     fi
   fi
   [ "$cluster_rc" = 0 ] || rc=1

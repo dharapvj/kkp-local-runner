@@ -1,0 +1,16 @@
+#! /bin/bash
+# Refuses to proceed unless secret-bearing paths are covered by .gitignore
+# (this repo is public). Meant to be sourced.
+
+# assert_gitignored <repo_root> <path...>
+assert_gitignored() {
+  local root="$1" path rc=0
+  shift
+  for path in "$@"; do
+    if ! git -C "$root" check-ignore -q "$path"; then
+      echo "Error: '${path}' is not covered by .gitignore in ${root}; refusing to continue." >&2
+      rc=1
+    fi
+  done
+  return "$rc"
+}

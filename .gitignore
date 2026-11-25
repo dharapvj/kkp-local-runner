@@ -1,0 +1,7 @@
+secrets/*
+!secrets/*.example
+.rendered/
+.cache/
+*kubeconfig*
+config.env
+.superpowers/

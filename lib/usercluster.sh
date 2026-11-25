@@ -114,7 +114,8 @@ offered_versions() {
   probe="$(mktemp -d)"
   # A throwaway name keeps the probe on the webhook's CREATE path even when the
   # real cluster already exists (an update would be validated differently).
-  usercluster_render kkp-probe v0.0.1 "$probe" || { rm -rf "$probe"; return 1; }
+  # the probe only needs a manifest the webhook can parse; no real email (and so no secrets) required
+  DASHBOARD_LOGIN_EMAIL="${DASHBOARD_LOGIN_EMAIL:-probe@example.invalid}" usercluster_render kkp-probe v0.0.1 "$probe" || { rm -rf "$probe"; return 1; }
   out="$(kubectl --kubeconfig "$kubeconfig" apply --dry-run=server -f "${probe}/usercluster.yaml" 2>&1 || true)"
   rm -rf "$probe"
   versions="$(parse_supported_versions "$out")"

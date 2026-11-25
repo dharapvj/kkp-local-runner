@@ -110,6 +110,16 @@ assert_contains "$(cat "$calls")" '"loggingEnabled":true' "patch enables logging
 assert_contains "$(cat "$calls")" '"monitoringEnabled":true' "patch enables monitoring"
 unset -f kubectl
 
+# --- the probe works without any secrets loaded (usercluster versions does not load them)
+kubectl() {
+  case "$*" in
+    *"apply --dry-run=server"*) printf 'denied: supported values: "1.35.0", "1.36.3"' ;;
+  esac
+  return 0
+}
+assert_eq "v1.35.0 v1.36.3" "$(unset DASHBOARD_LOGIN_EMAIL; offered_versions /kc demo 2>/dev/null | tr '\n' ' ' | sed 's/ $//')" "offered_versions needs no DASHBOARD_LOGIN_EMAIL"
+unset -f kubectl
+
 # --- the probe uses a throwaway cluster name (always the CREATE path) and reports unparsable answers
 kubectl() {
   case "$*" in

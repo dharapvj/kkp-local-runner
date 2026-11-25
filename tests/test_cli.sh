@@ -40,12 +40,15 @@ for args in "usercluster" "usercluster bogus x" "usercluster create" "usercluste
 done
 
 # create/delete need a cluster: without a kubeconfig they say so, naming `up`
-for args in "usercluster create demo" "usercluster delete demo" "usercluster join demo" "usercluster tunnels demo status"; do
+for args in "usercluster create demo" "usercluster delete demo" "usercluster join demo" "usercluster tunnels demo status" "usercluster versions"; do
   # shellcheck disable=SC2086
   out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run $args)"; rc=$?
   assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "'${args}' without a cluster exits non-zero"
   assert_contains "$out" "up" "'${args}' without a cluster points at up"
 done
+out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run usercluster versions)"
+assert_contains "$out" "no cluster found" "usercluster versions needs a cluster (and is a real subcommand)"
+
 # create needs the secrets (owner email): refuses before touching the cluster
 touch "$stubs/fake-kubeconfig"
 out="$(KKP_KUBECONFIG_FILE="$stubs/fake-kubeconfig" KKP_SECRETS_FILE=/nonexistent/secrets.env run usercluster create demo)"; rc=$?

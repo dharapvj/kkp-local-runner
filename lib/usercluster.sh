@@ -37,6 +37,15 @@ _minor() {
   echo "${v%%.*}"
 }
 
+# offered_minors <versions...>: the distinct "major.minor" values, sorted.
+offered_minors() {
+  local v
+  for v in "$@"; do
+    v="${v#v}"
+    echo "${v%.*}"
+  done | sort -uV
+}
+
 # check_skew <kubelet_version> <cluster_version>: the worker's kubelet may not be
 # newer than the apiserver and may lag by at most 3 minors.
 check_skew() {
@@ -74,7 +83,11 @@ pick_k8s_version() {
   fi
   v="$(for c in "$@"; do [ "$(_minor "$c")" = "$km" ] && echo "$c"; done | sort -V | tail -n1)"
   if [ -z "$v" ]; then
-    echo "Error: no offered Kubernetes version has the kubelet's minor (${kubelet}); set USERCLUSTER_K8S_VERSION." >&2
+    if [ "$#" -eq 0 ]; then
+      echo "Error: no versions were read from the cluster webhook, so none can be chosen (see the webhook output above; './kkp-local.sh usercluster versions' shows what it says)." >&2
+    else
+      echo "Error: no offered Kubernetes version has the kubelet's minor (${kubelet}); offered minors: $(offered_minors "$@" | tr '\n' ' ' | sed 's/ $//'). Change KIND_NODE_IMAGE to one of those minors (the worker's kubelet is the node's version), or set USERCLUSTER_K8S_VERSION to an offered version within the skew." >&2
+    fi
     return 1
   fi
   echo "$v"
@@ -122,6 +135,21 @@ wait_cluster_running() {
   done
   echodate "Error: cluster ${id} did not reach Running within ${timeout}s (phase: ${phase:-unknown})."
   return 1
+}
+
+# usercluster_versions <kubeconfig>: what this KKP offers, next to the kubelet that will join.
+usercluster_versions() {
+  local kubeconfig="$1" kubelet
+  local -a offered
+  kubelet="$(kubectl --kubeconfig "$kubeconfig" get nodes -o jsonpath='{.items[0].status.nodeInfo.kubeletVersion}')" || return 1
+  mapfile -t offered < <(offered_versions "$kubeconfig" kkp-probe)
+  echo "kubelet of the worker (kind node): ${kubelet}"
+  if [ "${#offered[@]}" -eq 0 ]; then
+    echo "offered by this KKP: nothing could be read (see the webhook output above)"
+    return 1
+  fi
+  echo "offered minors: $(offered_minors "${offered[@]}" | tr '\n' ' ' | sed 's/ $//')"
+  echo "offered versions: $(printf '%s\n' "${offered[@]}" | sort -V | tr '\n' ' ' | sed 's/ $//')"
 }
 
 # usercluster_create <kubeconfig> <name>

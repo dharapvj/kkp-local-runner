@@ -25,6 +25,7 @@ CACHE_DIR="${ROOT}/.cache"
 usage() {
   cat >&2 <<EOT
 Usage: $0 {up|down|status}
+       $0 usercluster versions
        $0 usercluster create|join|delete <name>
        $0 usercluster tunnels <name> start|stop|status
        $0 prereqs check|install [--yes]
@@ -37,6 +38,7 @@ case "${1:-}" in
   up | down | status) [ $# -eq 1 ] || usage ;;
   usercluster)
     case "${2:-}" in
+      versions) [ $# -eq 2 ] || usage ;;
       create | join | delete)
         [ $# -eq 3 ] || usage
         valid_cluster_name "$3" || exit 1
@@ -203,6 +205,11 @@ cmd_usercluster_tunnels() {
   require_cluster
   "tunnels_$2" "$KUBECONFIG_FILE" "$1"
 }
+cmd_usercluster_versions() {
+  require_cluster
+  usercluster_versions "$KUBECONFIG_FILE"
+}
+
 cmd_usercluster_delete() {
   require_cluster
   usercluster_delete "$KUBECONFIG_FILE" "$1"

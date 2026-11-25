@@ -12,6 +12,10 @@ out="$(unset DOMAIN; KKP_IP_CMD=true detect_domain 2>&1)"
 assert_fail "no ip and no DOMAIN fails" bash -c 'unset DOMAIN; source lib/common.sh; source lib/domain.sh; KKP_IP_CMD=true detect_domain'
 case "$out" in *'..'*) echo "  FAIL: malformed domain emitted"; FAILED=1 ;; *) echo "  ok: no malformed domain" ;; esac
 
+# --- ip_from_route_output (default-route source address, not an assumed eth0)
+assert_eq "192.168.1.50" "$(ip_from_route_output '1.1.1.1 via 192.168.1.1 dev enp5s0 src 192.168.1.50 uid 1000')" "src address parsed"
+assert_eq "" "$(ip_from_route_output 'RTNETLINK answers: Network is unreachable')" "no route -> empty"
+
 # --- load_secrets
 tmp="$(mktemp -d)"
 printf "FOO='bar'\n" >"$tmp/good.env"

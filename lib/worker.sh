@@ -47,6 +47,7 @@ worker_kubelet_args() { echo 'KUBELET_EXTRA_ARGS=--fail-swap-on=false --feature-
 # bpffs bind-mounted and memlock unlimited because cilium's eBPF datapath needs both.
 worker_run_args() {
   local name="$1" image="$2"
+  if [ -n "${KIND_CPUS:-}" ]; then printf '%s\n' --cpus "$KIND_CPUS"; fi
   printf '%s\n' -d --name "$name" --hostname "$name" \
     --privileged --tmpfs /tmp --tmpfs /run \
     --volume "${name}-var:/var:suid,exec,dev" \

@@ -16,6 +16,8 @@ args="$(worker_run_args kkp-worker-demo example.io/base:1 | tr '\n' ' ')"
 for want in "--privileged" "--name kkp-worker-demo" "--net kind" "/sys/fs/bpf:/sys/fs/bpf" "--ulimit memlock=-1:-1" "--cgroupns=private" "kkp-worker-demo-var:/var" "example.io/base:1"; do
   assert_contains "$args" "$want" "podman run has ${want}"
 done
+assert_eq "0" "$(unset KIND_CPUS; worker_run_args w img | grep -c -- '--cpus')" "no cpu cap by default"
+assert_contains "$(KIND_CPUS=3 worker_run_args w img | tr '\n' ' ')" "--cpus 3" "worker honours KIND_CPUS"
 assert_contains "$(worker_kubelet_args)" "--fail-swap-on=false" "kubelet tolerates host swap"
 assert_contains "$(worker_kubelet_args)" "KubeletInUserNamespace=true" "kubelet tolerates denied sysctls"
 

@@ -52,7 +52,7 @@ esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a
@@ -102,6 +102,10 @@ cmd_up() {
     teardown_user_clusters
   fi
   create_kind_cluster "$KIND_CLUSTER_NAME" "$KUBECONFIG_FILE" "$RECREATE_CLUSTER"
+  apply_cpu_limit "${KIND_CLUSTER_NAME}-control-plane" "${KIND_CPUS:-}"
+  # hand the kubeconfig back right away (not only at exit), so it can be used
+  # for debugging while a long install is still running
+  hand_back_files
 
   rm -rf "$RENDERED_DIR"
   render_templates "${ROOT}/templates/2.31" "$RENDERED_DIR"
@@ -114,6 +118,7 @@ cmd_up() {
   # The installer blocks at Gateway readiness until the CA issuer exists.
   install_issuers_when_ready "$KUBECONFIG_FILE" "$RENDERED_DIR" &
   ISSUER_PID=$!
+  hand_back_files
   trap 'kill "$ISSUER_PID" 2>/dev/null || true; hand_back_files' EXIT
   if ! deploy_master "${kkp_dir}/kubermatic-installer" "${kkp_dir}/charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"; then
     return 1

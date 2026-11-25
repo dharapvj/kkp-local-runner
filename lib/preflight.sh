@@ -9,6 +9,10 @@ preflight_config() {
     return 1
   fi
   classify_version "$VERSION" >/dev/null || return 1
+  if [ -n "${KIND_CPUS:-}" ] && ! cpu_limit_valid "$KIND_CPUS"; then
+    echo "Error: KIND_CPUS must be a positive number (e.g. 8 or 4.5), got '${KIND_CPUS}'." >&2
+    return 1
+  fi
   if [ -n "${USERCLUSTER:-}" ]; then
     valid_cluster_name "$USERCLUSTER" || { echo "Error: USERCLUSTER is not a valid cluster name." >&2; return 1; }
   fi

@@ -82,27 +82,27 @@ dex:
         name: Grafana
         secret: __SECRET_DEX_IAP_GRAFANA_SECRET__
         RedirectURIs:
-          - https://grafana.__KKP_DOMAIN__/oauth2/callback
+          - https://grafana.__KKP_DOMAIN__/oauth/callback
       - id: alertmanager
         name: AlertManager
         secret: __SECRET_DEX_IAP_ALERTMANAGER_SECRET__
         RedirectURIs:
-          - https://alertmanager.__KKP_DOMAIN__/oauth2/callback
+          - https://alertmanager.__KKP_DOMAIN__/oauth/callback
       - id: prometheus
         name: Prometheus
         secret: __SECRET_DEX_IAP_PROMETHEUS_SECRET__
         RedirectURIs:
-          - https://prometheus.__KKP_DOMAIN__/oauth2/callback
+          - https://prometheus.__KKP_DOMAIN__/oauth/callback
 {{/IF}}
 {{#IF USERCLUSTER_MLA}}
       - id: grafana_user_self
         name: Grafana (user clusters)
         secret: __SECRET_DEX_IAP_GRAFANA_USER_SECRET__
         RedirectURIs:
-          - https://grafana-user.__KKP_DOMAIN__/oauth2/callback
+          - https://grafana-user.__KKP_DOMAIN__/oauth/callback
       - id: alertmanager_user_self
         name: AlertManager (user clusters)
         secret: __SECRET_DEX_IAP_ALERTMANAGER_USER_SECRET__
         RedirectURIs:
-          - https://alertmanager-user.__KKP_DOMAIN__/oauth2/callback
+          - https://alertmanager-user.__KKP_DOMAIN__/oauth/callback
 {{/IF}}

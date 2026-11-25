@@ -7,22 +7,46 @@ source "$(dirname "$0")/../lib/usercluster.sh"
 source "$(dirname "$0")/../lib/worker.sh"
 source "$(dirname "$0")/../lib/optional.sh"
 
-calls=""
-ensure_iap_ca_secret() { calls+="ensure:$2 "; }
-deploy_seed_mla() { calls+="seed-mla "; }
-deploy_usercluster_mla() { calls+="usercluster-mla "; }
-usercluster_create() { calls+="create:$2 "; }
-usercluster_join() { calls+="join:$2 "; }
-kubectl() { calls+="kubectl:$* "; }
+calls_file="$(mktemp)"
+rec() { echo "$*" >>"$calls_file"; }
+ensure_iap_ca_secret() { rec "ensure:$2"; }
+deploy_seed_mla() { sleep 0.3; rec "seed-mla"; return "${FAIL_SEED:-0}"; }
+deploy_usercluster_mla() { sleep 0.3; rec "usercluster-mla"; }
+usercluster_create() { rec "create:$2"; }
+usercluster_join() { rec "join:$2"; }
+kubectl() { rec "kubectl:$*"; }
 
-run() { calls=""; install_optional_parts /i /c /kc /r /r/custom >/dev/null; echo "${calls% }"; }
+run() { : >"$calls_file"; install_optional_parts /i /c /kc /r /r/custom >/dev/null 2>&1; echo "rc=$?"; tr '\n' ' ' <"$calls_file" | sed 's/ $//'; }
 
-SEED_MLA=false USERCLUSTER_MLA=false USERCLUSTER="" assert_eq "" "$(SEED_MLA=false USERCLUSTER_MLA=false USERCLUSTER="" run)" "all switches off: nothing is called"
-assert_eq "ensure:monitoring seed-mla kubectl:--kubeconfig /kc apply -f /r/settings.yaml" "$(SEED_MLA=true USERCLUSTER_MLA=false USERCLUSTER="" run)" "SEED_MLA only"
-assert_eq "ensure:mla usercluster-mla kubectl:--kubeconfig /kc apply -f /r/settings.yaml" "$(SEED_MLA=false USERCLUSTER_MLA=true USERCLUSTER="" run)" "USERCLUSTER_MLA only"
-assert_eq "create:demo join:demo" "$(SEED_MLA=false USERCLUSTER_MLA=false USERCLUSTER=demo run)" "USERCLUSTER creates then joins, no stacks"
-assert_eq "ensure:monitoring seed-mla ensure:mla usercluster-mla kubectl:--kubeconfig /kc apply -f /r/settings.yaml create:demo join:demo" \
-  "$(SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)" "everything, in order: stacks, settings, then the cluster"
+out="$(SEED_MLA=false USERCLUSTER_MLA=false USERCLUSTER="" run)"
+assert_eq "rc=0" "$out" "all switches off: nothing is called"
+out="$(SEED_MLA=true USERCLUSTER_MLA=false USERCLUSTER="" run | tr '\n' ' ')"
+assert_eq "rc=0 ensure:monitoring seed-mla kubectl:--kubeconfig /kc apply -f /r/settings.yaml" "${out% }" "SEED_MLA only"
+out="$(SEED_MLA=false USERCLUSTER_MLA=true USERCLUSTER="" run | tr '\n' ' ')"
+assert_eq "rc=0 ensure:mla usercluster-mla kubectl:--kubeconfig /kc apply -f /r/settings.yaml" "${out% }" "USERCLUSTER_MLA only"
+out="$(SEED_MLA=false USERCLUSTER_MLA=false USERCLUSTER=demo run | tr '\n' ' ')"
+assert_eq "rc=0 create:demo join:demo" "${out% }" "USERCLUSTER creates then joins, no stacks"
+
+# both stacks run concurrently: the CA secrets come first, both deploys overlap (0.3s each),
+# and settings + the user cluster only start after BOTH finished
+start=$SECONDS
+out="$(SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"
+took=$((SECONDS - start))
+lines="$(sed -n '1p' <<<"$out")"
+seq_="$(sed -n '2p' <<<"$out")"
+assert_eq "rc=0" "$lines" "both stacks + cluster succeed"
+assert_contains "$seq_" "ensure:monitoring ensure:mla" "CA secrets are created before any deploy"
+assert_contains "$seq_" "kubectl:--kubeconfig /kc apply -f /r/settings.yaml create:demo join:demo" "settings and user cluster come after both stacks"
+before_settings="${seq_%% kubectl:*}"
+assert_contains "$before_settings" "seed-mla" "seed-mla finished before settings"
+assert_contains "$before_settings" "usercluster-mla" "usercluster-mla finished before settings"
+assert_eq "1" "$([ "$took" -le 1 ] && echo 1 || echo 0)" "deploys overlap (took ${took}s for two 0.3s steps)"
+
+# a failing stack fails the whole step and the user cluster is NOT created
+out="$(FAIL_SEED=1 SEED_MLA=true USERCLUSTER_MLA=true USERCLUSTER=demo run)"
+assert_eq "rc=1" "$(sed -n '1p' <<<"$out")" "failure in one stack fails install_optional_parts"
+assert_eq "0" "$(grep -c 'create:' <<<"$out")" "no user cluster after a failed stack"
+assert_eq "0" "$(grep -c 'settings.yaml' <<<"$out")" "settings not applied after a failed stack"
 
 # --- teardown_user_clusters: workers and tunnels go away
 tmp="$(mktemp -d)"

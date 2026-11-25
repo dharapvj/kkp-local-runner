@@ -54,6 +54,10 @@ dex via IAP. Footprint and tuning: [docs/memory-budget.md](docs/memory-budget.md
 (full stack plus base is about 4.5 GB working set; `up` warns, never refuses,
 when memory looks short).
 
+When both MLA switches are on, the two stacks are installed **at the same time**
+(output is prefixed `[seed-mla]` / `[usercluster-mla]`); if either fails nothing after
+them (settings, user cluster) runs. This shortens the install but raises peak CPU/memory.
+
 Not included: velero and metrics-server (no installer command deploys them).
 
 ## User clusters
@@ -71,6 +75,16 @@ Joining needs rootful podman, `/sys/fs/bpf` mounted and unlimited memlock (ciliu
 Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
 `/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity) last for the session; after a WSL restart run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
+
+## Machine tuning
+```
+KIND_CPUS=8                              # cap the node's and worker's CPU (podman update --cpus)
+KIND_NODE_IMAGE=kindest/node:v1.37.0     # Kubernetes version of the seed AND of the worker's kubelet
+```
+The user-cluster version defaults to the newest offered patch of the kubelet's own minor,
+so a newer `KIND_NODE_IMAGE` gives a newer default user cluster (needs a kind release that
+supports that image; node images up to v1.37 exist). The domain uses the host's primary
+IPv4 from the default route (any interface name), or `DOMAIN` if set.
 
 ## Customizing
 - **Defaults** live in `templates/2.31/` (committed, so no real secrets there):

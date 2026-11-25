@@ -82,6 +82,10 @@ out="$(VERSION=v2.31.4 USERCLUSTER=Bad_Name KKP_CONFIG_FILE=/nonexistent KKP_SEC
 assert_contains "$out" "USERCLUSTER" "bad USERCLUSTER in config is rejected in preflight"
 assert_eq "0" "$(find "$stubs" -name '*.called' | wc -l)" "no kind/podman call for bad names"
 
+# KIND_CPUS / names validated up front
+out="$(VERSION=v2.31.4 KIND_CPUS=abc KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "KIND_CPUS" "invalid KIND_CPUS rejected in preflight"
+
 # I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path
 printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"
 chmod +x "$stubs/sudo"

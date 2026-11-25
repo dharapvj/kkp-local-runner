@@ -21,6 +21,7 @@ EOF_HEAD
     cat <<EOF_TAIL
 nodes:
 - role: control-plane
+${KIND_NODE_IMAGE:+  image: ${KIND_NODE_IMAGE}}
   extraPortMappings:
   - containerPort: 30080
     hostPort: ${KKP_HOST_HTTP_PORT:-80}
@@ -30,6 +31,20 @@ nodes:
     protocol: TCP
 EOF_TAIL
   } >"$out"
+}
+
+# cpu_limit_valid <n>: a positive number (integer or decimal).
+cpu_limit_valid() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)?$ ]] && awk -v v="$1" 'BEGIN {exit !(v > 0)}'
+}
+
+# apply_cpu_limit <container> <cpus>: caps a running container's CPU (the kind node
+# carries every pod, so this bounds the whole stack's CPU, e.g. to avoid overheating a
+# small machine). No-op when <cpus> is empty.
+apply_cpu_limit() {
+  [ -n "$2" ] || return 0
+  echodate "Limiting $1 to $2 CPU(s)."
+  podman update --cpus "$2" "$1" >/dev/null
 }
 
 # create_kind_cluster <name> <kubeconfig_path> <recreate:true|false>

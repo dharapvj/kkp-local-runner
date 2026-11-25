@@ -44,7 +44,11 @@ assert_contains "$(cat "$tmp/on/kubermatic.yaml")" "UserClusterMLA: true" "gate 
 assert_contains "$(cat "$tmp/on/seed.yaml")" "userClusterMLAEnabled: true" "seed MLA present when USERCLUSTER_MLA"
 assert_contains "$(cat "$tmp/on/helm-values.yaml")" "id: grafana_user_self" "user-cluster dex client present"
 assert_contains "$(cat "$tmp/on/helm-values.yaml")" "id: prometheus" "seed dex client present"
-assert_contains "$(cat "$tmp/on/helm-values.yaml")" "https://grafana.kkp.1.2.3.4.nip.io/oauth2/callback" "redirect URI is port-free"
+for h in grafana alertmanager prometheus grafana-user alertmanager-user; do
+  assert_contains "$(cat "$tmp/on/helm-values.yaml")" "https://${h}.kkp.1.2.3.4.nip.io/oauth/callback" "dex redirect URI for ${h}"
+done
+assert_eq "0" "$(grep -c 'oauth2/callback' "$tmp/on/helm-values.yaml")" "no wrong /oauth2/callback URIs"
+assert_contains "$(cat "$tmp/on/helm-values.yaml")" "https://grafana.kkp.1.2.3.4.nip.io/oauth/callback" "redirect URI is port-free and matches oauth2-proxy's /oauth/callback"
 assert_contains "$(cat "$tmp/on/values-seed-mla.yaml")" "client_id: prometheus" "seed IAP deployment"
 assert_contains "$(cat "$tmp/on/values-seed-mla.yaml")" "oidc_issuer_url: https://kkp.1.2.3.4.nip.io/dex" "IAP issuer port-free"
 assert_contains "$(cat "$tmp/on/values-usercluster-mla.yaml")" "client_id: grafana_user_self" "user IAP deployment"

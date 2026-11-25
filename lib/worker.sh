@@ -1,0 +1,218 @@
+#! /bin/bash
+# Joining a bringyourown worker node to a user cluster, and the background
+# tunnels it needs. Port of the earlier kind-install/join-usercluster-node.sh and
+# manage-usercluster-tunnels.sh. Meant to be sourced; requires lib/common.sh,
+# lib/registry.sh and lib/usercluster.sh, $ROOT, and rootful podman.
+#
+# How it works: the worker is a privileged `kindest/base` container (systemd +
+# containerd) on the `kind` podman network. kubeadm/kubelet/kubectl are copied from
+# the kind node so there is no network dependency and the versions match. The
+# user cluster's apiserver and konnectivity NodePorts are only reachable inside the
+# seed, so they are exposed on the WSL host with kubectl port-forward (the
+# admin kubeconfig already points at <WSL-IP>:<nodeport>).
+
+KKP_SEED_NODE="${KKP_SEED_NODE:-kkp-local-control-plane}"
+KKP_WORKER_BASE_IMAGE="${KKP_WORKER_BASE_IMAGE:-docker.io/kindest/base:v20260601-995e8fa5}"
+
+worker_name() { echo "kkp-worker-$1"; }
+
+# tunnel_state_dir <name>: PID/log files. Survives nothing across WSL restarts
+# (by design); `usercluster tunnels <name> start` recreates them.
+tunnel_state_dir() { echo "${KKP_STATE_DIR:-/tmp/kkp-local-tunnels}/$1"; }
+
+# Same mirror config as the kind node: the worker never goes through
+# `kind create cluster`, so it would otherwise pull straight from the internet.
+worker_containerd_config() { registry_containerd_patch; }
+
+# --fail-swap-on=false: swap is host-wide. KubeletInUserNamespace: kernel-flag
+# writes (vm/overcommit_memory, kernel/panic) are denied inside the nested container.
+worker_kubelet_args() { echo 'KUBELET_EXTRA_ARGS=--fail-swap-on=false --feature-gates=KubeletInUserNamespace=true'; }
+
+# worker_run_args <container> <image>: the `podman run` arguments, one per line.
+# bpffs bind-mounted and memlock unlimited because cilium's eBPF datapath needs both.
+worker_run_args() {
+  local name="$1" image="$2"
+  printf '%s\n' -d --name "$name" --hostname "$name" \
+    --privileged --tmpfs /tmp --tmpfs /run \
+    --volume "${name}-var:/var:suid,exec,dev" \
+    --volume /lib/modules:/lib/modules:ro \
+    --volume /sys/fs/bpf:/sys/fs/bpf \
+    --net kind --cgroupns=private --device /dev/fuse \
+    --ulimit memlock=-1:-1 --tty -e container=podman \
+    "$image"
+}
+
+_pidfile_alive() {
+  [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null
+}
+
+# tunnel_cleanup_stale <state_dir>: removes PID files whose process is gone.
+tunnel_cleanup_stale() {
+  local f
+  for f in "$1"/*.pid; do
+    [ -f "$f" ] || continue
+    _pidfile_alive "$f" || rm -f "$f"
+  done
+}
+
+# tunnels_status_dir <state_dir>: one line per PID file.
+tunnels_status_dir() {
+  local f name
+  for f in "$1"/*.pid; do
+    [ -f "$f" ] || continue
+    name="$(basename "$f" .pid)"
+    if _pidfile_alive "$f"; then
+      echo "${name}: RUNNING (pid $(cat "$f"))"
+    else
+      echo "${name}: STALE"
+    fi
+  done
+}
+
+# _start_tunnel <kubeconfig> <namespace> <state_dir> <tunnel> <service> <local_port> <service_port>
+_start_tunnel() {
+  local kubeconfig="$1" ns="$2" dir="$3" tunnel="$4" svc="$5" lport="$6" sport="$7"
+  local pidfile="${dir}/${tunnel}.pid"
+  if _pidfile_alive "$pidfile"; then
+    echodate "${tunnel}: already running (pid $(cat "$pidfile"))."
+    return 0
+  fi
+  echodate "${tunnel}: 0.0.0.0:${lport} -> svc/${svc}:${sport}"
+  setsid kubectl --kubeconfig "$kubeconfig" port-forward -n "$ns" "svc/${svc}" --address 0.0.0.0 \
+    "${lport}:${sport}" >"${dir}/${tunnel}.log" 2>&1 </dev/null &
+  echo $! >"$pidfile"
+  disown
+  sleep 1
+  if ! _pidfile_alive "$pidfile"; then
+    echodate "${tunnel}: failed to start:"
+    tail -n 20 "${dir}/${tunnel}.log" || true
+    rm -f "$pidfile"
+    return 1
+  fi
+}
+
+# tunnels_start <kubeconfig> <name>: apiserver-external and konnectivity-server,
+# detached, tracked by PID files; stale PID files are cleaned first.
+tunnels_start() {
+  local kubeconfig="$1" name="$2" id ns dir apiport konport
+  id="$(cluster_id_for "$name")"
+  ns="cluster-${id}"
+  dir="$(tunnel_state_dir "$name")"
+  mkdir -p "$dir"
+  tunnel_cleanup_stale "$dir"
+  apiport="$(kubectl --kubeconfig "$kubeconfig" get cluster "$id" -o jsonpath='{.status.address.port}')"
+  konport="$(kubectl --kubeconfig "$kubeconfig" get svc konnectivity-server -n "$ns" -o jsonpath='{.spec.ports[0].nodePort}')"
+  if [ -z "$apiport" ] || [ -z "$konport" ]; then
+    echodate "Error: cluster '${name}' has no apiserver/konnectivity port yet; is it Running?"
+    return 1
+  fi
+  _start_tunnel "$kubeconfig" "$ns" "$dir" apiserver apiserver-external "$apiport" 443 || return 1
+  _start_tunnel "$kubeconfig" "$ns" "$dir" konnectivity konnectivity-server "$konport" 443
+}
+
+tunnels_stop() {
+  local dir f
+  dir="$(tunnel_state_dir "$2")"
+  for f in "$dir"/*.pid; do
+    [ -f "$f" ] || continue
+    _pidfile_alive "$f" && kill "$(cat "$f")" 2>/dev/null
+    rm -f "$f"
+  done
+  return 0
+}
+
+tunnels_status() {
+  tunnels_status_dir "$(tunnel_state_dir "$2")"
+}
+
+# usercluster_admin_kubeconfig <kubeconfig> <name> <out>
+usercluster_admin_kubeconfig() {
+  local kubeconfig="$1" name="$2" out="$3" id
+  id="$(cluster_id_for "$name")"
+  kubectl --kubeconfig "$kubeconfig" get secret admin-kubeconfig -n "cluster-${id}" \
+    -o jsonpath='{.data.kubeconfig}' | base64 -d >"$out"
+  chmod 600 "$out"
+}
+
+# worker_remove <name>: container and its /var volume.
+worker_remove() {
+  local w
+  w="$(worker_name "$1")"
+  podman rm -f "$w" >/dev/null 2>&1 || true
+  podman volume rm "${w}-var" >/dev/null 2>&1 || true
+}
+
+# _wait_systemd_unit <container> <unit>
+_wait_systemd_unit() {
+  local _i
+  for _i in $(seq 1 30); do
+    podman exec "$1" systemctl is-active "$2" >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  return 1
+}
+
+# usercluster_join <kubeconfig> <name>: idempotent; skips when the worker node is
+# already Ready in the user cluster. Needs rootful podman, bpffs, memlock.
+usercluster_join() {
+  local kubeconfig="$1" name="$2" w admin scratch join_cmd f
+  w="$(worker_name "$name")"
+  admin="${ROOT}/${name}-admin.kubeconfig"
+
+  if ! mountpoint -q /sys/fs/bpf 2>/dev/null; then
+    echodate "Error: /sys/fs/bpf is not mounted; run: sudo mount -t bpf bpf /sys/fs/bpf (cilium needs it)."
+    return 1
+  fi
+  ulimit -H -l unlimited 2>/dev/null || true
+
+  tunnels_start "$kubeconfig" "$name" || return 1
+  usercluster_admin_kubeconfig "$kubeconfig" "$name" "$admin" || return 1
+  for f in $(seq 1 15); do
+    kubectl --kubeconfig "$admin" get --raw /healthz >/dev/null 2>&1 && break
+    sleep 2
+  done
+
+  if [ "$(kubectl --kubeconfig "$admin" get node "$w" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; then
+    echodate "Worker ${w} is already Ready; nothing to do."
+    return 0
+  fi
+
+  scratch="$(mktemp -d)"
+  mkdir -p "${scratch}/bin"
+  echodate "Copying kubeadm/kubelet/kubectl from ${KKP_SEED_NODE}."
+  for f in kubeadm kubelet kubectl; do
+    podman cp "${KKP_SEED_NODE}:/usr/bin/${f}" "${scratch}/bin/${f}" || { rm -rf "$scratch"; return 1; }
+    chmod +x "${scratch}/bin/${f}"
+  done
+  podman cp "${KKP_SEED_NODE}:/etc/systemd/system/kubelet.service" "${scratch}/bin/kubelet.service"
+  podman cp "${KKP_SEED_NODE}:/etc/systemd/system/kubelet.service.d" "${scratch}/bin/kubelet.service.d"
+  chmod -R u+rwX "${scratch}/bin/kubelet.service.d"
+
+  join_cmd="$("${scratch}/bin/kubeadm" token create --kubeconfig "$admin" --print-join-command --ttl=1h)" \
+    || { rm -rf "$scratch"; return 1; }
+
+  worker_remove "$name"
+  echodate "Starting worker container ${w}."
+  mapfile -t run_args < <(worker_run_args "$w" "$KKP_WORKER_BASE_IMAGE")
+  podman run "${run_args[@]}" >/dev/null || { rm -rf "$scratch"; return 1; }
+  _wait_systemd_unit "$w" containerd || { echodate "Error: containerd did not start in ${w}."; rm -rf "$scratch"; return 1; }
+
+  worker_containerd_config | podman exec -i "$w" tee -a /etc/containerd/config.toml >/dev/null
+  podman exec "$w" systemctl restart containerd
+  _wait_systemd_unit "$w" containerd || { rm -rf "$scratch"; return 1; }
+  podman exec "$w" sysctl -w net.ipv4.ip_forward=1 >/dev/null
+
+  for f in kubeadm kubelet kubectl; do
+    podman cp "${scratch}/bin/${f}" "${w}:/usr/bin/${f}"
+    podman exec "$w" chmod +x "/usr/bin/${f}"
+  done
+  podman cp "${scratch}/bin/kubelet.service" "${w}:/etc/systemd/system/kubelet.service"
+  podman cp "${scratch}/bin/kubelet.service.d" "${w}:/etc/systemd/system/kubelet.service.d"
+  podman exec "$w" systemctl daemon-reload
+  podman exec "$w" systemctl enable kubelet >/dev/null 2>&1 || true
+  podman exec "$w" sh -c "echo '$(worker_kubelet_args)' > /etc/default/kubelet"
+  rm -rf "$scratch"
+
+  echodate "Joining ${w}."
+  podman exec "$w" bash -c "$join_cmd"
+}

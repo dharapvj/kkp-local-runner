@@ -39,14 +39,8 @@ for args in "usercluster" "usercluster bogus x" "usercluster create" "usercluste
   assert_contains "$out" "Usage" "'${args}' prints usage"
 done
 
-# valid forms are dispatched to cmd_usercluster_<verb> (stubs until implemented)
-for args in "usercluster join demo" "usercluster tunnels demo status"; do
-  # shellcheck disable=SC2086
-  out="$(run $args)"
-  assert_contains "$out" "cmd_usercluster_" "'${args}' reaches its handler"
-done
 # create/delete need a cluster: without a kubeconfig they say so, naming `up`
-for args in "usercluster create demo" "usercluster delete demo"; do
+for args in "usercluster create demo" "usercluster delete demo" "usercluster join demo" "usercluster tunnels demo status"; do
   # shellcheck disable=SC2086
   out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run $args)"; rc=$?
   assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "'${args}' without a cluster exits non-zero"

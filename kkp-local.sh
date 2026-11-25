@@ -9,7 +9,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -74,7 +74,7 @@ fi
 unset KUBECONFIG
 
 hand_back_files() {
-  hand_back_ownership "${SUDO_USER:-}" "$KUBECONFIG_FILE" "$RENDERED_DIR" "$CACHE_DIR"
+  hand_back_ownership "${SUDO_USER:-}" "$KUBECONFIG_FILE" "$RENDERED_DIR" "$CACHE_DIR" "${ROOT}"/*-admin.kubeconfig
 }
 
 cmd_up() {
@@ -172,8 +172,16 @@ cmd_usercluster_create() {
   trap hand_back_files EXIT
   usercluster_create "$KUBECONFIG_FILE" "$1"
 }
-cmd_usercluster_join() { echo "cmd_usercluster_join: not implemented" >&2; return 1; }
-cmd_usercluster_tunnels() { echo "cmd_usercluster_tunnels: not implemented" >&2; return 1; }
+cmd_usercluster_join() {
+  require_cluster
+  trap hand_back_files EXIT
+  usercluster_join "$KUBECONFIG_FILE" "$1"
+}
+
+cmd_usercluster_tunnels() {
+  require_cluster
+  "tunnels_$2" "$KUBECONFIG_FILE" "$1"
+}
 cmd_usercluster_delete() {
   require_cluster
   usercluster_delete "$KUBECONFIG_FILE" "$1"

@@ -48,3 +48,8 @@ spec:
     # the CA is local; the API can't validate it against a public root
     skipTokenIssuerTLSVerify: true
     tokenIssuer: https://__KKP_DOMAIN__/dex
+{{#IF EDITION_EE}}
+  # EE images are private: the pull secret comes from secrets/imagepullsecret.json (never committed)
+  imagePullSecret: |
+    __SECRET_IMAGE_PULL_SECRET_JSON__
+{{/IF}}

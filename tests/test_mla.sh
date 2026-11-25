@@ -69,6 +69,24 @@ for f in glob.glob('$tmp/on/*.yaml'):
     list(yaml.safe_load_all(open(f)))
 "; then echo "  ok: all rendered files are valid YAML"; else echo "  FAIL: invalid YAML rendered"; FAILED=1; fi
 
+# --- EE: the pull secret is injected as a YAML block scalar, and only for EDITION_EE
+json='{"auths":{"quay.io/kubermatic":{"auth":"dXNlcjp0b2tlbjoxMjM="}}}'
+(unset EDITION_EE; render_templates "$root/templates/2.31" "$tmp/ce")
+assert_eq "0" "$(grep -c imagePullSecret "$tmp/ce/kubermatic.yaml")" "CE: no imagePullSecret rendered"
+EDITION_EE=true IMAGE_PULL_SECRET_JSON="$json" render_templates "$root/templates/2.31" "$tmp/ee"
+assert_contains "$(cat "$tmp/ee/kubermatic.yaml")" "imagePullSecret: |" "EE: imagePullSecret rendered as a block scalar"
+got="$(python3 -c "
+import yaml
+d = yaml.safe_load(open('$tmp/ee/kubermatic.yaml'))
+print(d['spec']['imagePullSecret'].strip())")"
+assert_eq "$json" "$got" "the YAML value round-trips to exactly the JSON"
+assert_contains "$(cat "$tmp/ee/kubermatic.yaml")" "clientID: kubermatic" "the rest of the config is intact"
+if (unset IMAGE_PULL_SECRET_JSON; EDITION_EE=true render_templates "$root/templates/2.31" "$tmp/ee2" >/dev/null 2>&1); then
+  echo "  FAIL: EE without the secret rendered a config"; FAILED=1
+else
+  echo "  ok: EE without the secret fails to render (never a config without it)"
+fi
+
 # --- settings.yaml: a freshly created KubermaticSetting needs every required field
 for f in displayAPIDocs displayDemoInfo displayTermsOfService enableDashboard enableExternalClusterImport enableOIDCKubeconfig \
   mlaAlertmanagerPrefix mlaGrafanaPrefix restrictProjectCreation restrictProjectDeletion restrictProjectModification userProjectsLimit; do

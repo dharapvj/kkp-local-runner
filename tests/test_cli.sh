@@ -129,6 +129,22 @@ out="$(VERSION=v2.31.4 HOST_HTTPS_PORT=18443 DOMAIN=kkp.example.com KKP_CONFIG_F
 assert_eq "0" "$(grep -c 'DOMAIN' <<<"$out")" "with DOMAIN set the port setup passes preflight_config (it then stops at the secrets)"
 assert_contains "$out" "secrets" "and reaches the secrets check"
 
+rm -f "$stubs"/*.called
+# EDITION: validated, and EE needs a private, valid pull secret BEFORE anything is touched
+out="$(VERSION=v2.31.4 EDITION=enterprise KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "EDITION" "unknown edition rejected"
+out="$(VERSION=v2.31.4 EDITION=ee KKP_PULL_SECRET_FILE=/nonexistent/imagepullsecret.json KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "EDITION=ee without the pull secret fails"
+assert_contains "$out" "imagepullsecret.json" "naming the file"
+assert_eq "0" "$(find "$stubs" -name '*.called' | wc -l)" "before any kind/podman call"
+ps="$(mktemp)"; echo '{"auths":{"quay.io/kubermatic":{"auth":"eDp5"}}}' >"$ps"; chmod 644 "$ps"
+out="$(VERSION=v2.31.4 EDITION=ee KKP_PULL_SECRET_FILE="$ps" KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "chmod 600" "a world-readable pull secret is refused with the fix"
+chmod 600 "$ps"
+out="$(VERSION=v2.31.4 EDITION=ee KKP_PULL_SECRET_FILE="$ps" KKP_CONFIG_FILE=/nonexistent KKP_SECRETS_FILE=/nonexistent run up)"
+assert_contains "$out" "secrets" "a valid pull secret passes and the run reaches the secrets check"
+rm -f "$ps"
+
 # I4: sudo re-exec keeps PATH, uses root HOME and an absolute script path
 printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"
 chmod +x "$stubs/sudo"

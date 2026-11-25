@@ -10,7 +10,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote deps proxy preflight; do
+for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote deps proxy edition preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -67,7 +67,7 @@ esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS HOST_HTTP_PORT HOST_HTTPS_PORT; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS HOST_HTTP_PORT HOST_HTTPS_PORT EDITION; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a
@@ -85,6 +85,9 @@ export SEED_NAME
 # the kind node publishes these host ports (default 80/443; see README: reverse proxy)
 export KKP_HOST_HTTP_PORT="${HOST_HTTP_PORT:-${KKP_HOST_HTTP_PORT:-80}}"
 export KKP_HOST_HTTPS_PORT="${HOST_HTTPS_PORT:-${KKP_HOST_HTTPS_PORT:-443}}"
+EDITION="${EDITION:-ce}"
+PULL_SECRET_FILE="${KKP_PULL_SECRET_FILE:-${ROOT}/secrets/imagepullsecret.json}"
+OVERLAY_FILE="${KKP_OVERLAY_FILE:-${ROOT}/secrets/kubermatic-overlay.yaml}"
 SEED_MLA="${SEED_MLA:-false}"
 USERCLUSTER_MLA="${USERCLUSTER_MLA:-false}"
 USERCLUSTER="${USERCLUSTER:-}"
@@ -110,6 +113,15 @@ cmd_up() {
   # also on failure: the user needs the kubeconfig to debug a half-installed cluster
   trap hand_back_files EXIT
   preflight_config
+  # EE: the pull secret is checked before anything is touched, then injected into the config
+  EDITION_EE=false
+  if [ "$EDITION" = ee ]; then
+    pull_secret_check "$PULL_SECRET_FILE"
+    IMAGE_PULL_SECRET_JSON="$(pull_secret_compact "$PULL_SECRET_FILE")"
+    EDITION_EE=true
+    export IMAGE_PULL_SECRET_JSON
+  fi
+  export EDITION_EE
   preflight_secrets "$ROOT" "$SECRETS_FILE"
   KKP_DOMAIN="$(detect_domain)"
   export KKP_DOMAIN
@@ -128,6 +140,7 @@ cmd_up() {
     teardown_user_clusters
   fi
   create_kind_cluster "$KIND_CLUSTER_NAME" "$KUBECONFIG_FILE" "$RECREATE_CLUSTER"
+  edition_guard "$KUBECONFIG_FILE" "$EDITION"
   apply_cpu_limit "${KIND_CLUSTER_NAME}-control-plane" "${KIND_CPUS:-}"
   # hand the kubeconfig back right away (not only at exit), so it can be used
   # for debugging while a long install is still running
@@ -135,6 +148,8 @@ cmd_up() {
 
   rm -rf "$RENDERED_DIR"
   render_templates "${ROOT}/templates/2.31" "$RENDERED_DIR"
+  # secret-bearing overlay (optional), superimposed on the KubermaticConfiguration last
+  kubermatic_overlay_apply "${RENDERED_DIR}/kubermatic.yaml" "$OVERLAY_FILE"
   # optional user overlay (gitignored): custom/*.yaml are extra helm values,
   # custom/*.yaml.tmpl may use __KKP_DOMAIN__ / __SECRET_*__ tokens
   if [ -d "${ROOT}/custom" ]; then

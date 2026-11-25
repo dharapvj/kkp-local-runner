@@ -9,6 +9,10 @@ preflight_config() {
     return 1
   fi
   classify_version "$VERSION" >/dev/null || return 1
+  if [ -n "${EDITION:-}" ] && ! valid_edition "$EDITION"; then
+    echo "Error: EDITION must be ce or ee, got '${EDITION}'." >&2
+    return 1
+  fi
   local pv http="${HOST_HTTP_PORT:-80}" https="${HOST_HTTPS_PORT:-443}"
   for pv in HOST_HTTP_PORT HOST_HTTPS_PORT; do
     if [ -n "${!pv:-}" ] && ! valid_port "${!pv}"; then

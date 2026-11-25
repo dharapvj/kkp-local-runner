@@ -29,4 +29,17 @@ chmod +x "$stub"
 deploy_master "$stub" /charts /kc /rendered >/dev/null
 assert_contains "$(cat "$stub.args")" "--skip-seed-validation kubermatic" "deploy skips host-side seed validation"
 rm -f "$stub" "$stub.args"
+
+# custom overlay: extra --helm-values files are appended after the rendered one, sorted
+custom="$(mktemp -d)"
+touch "$custom/20-b.yaml" "$custom/10-a.yaml" "$custom/ignored.txt"
+stub="$(mktemp)"
+printf '#!/bin/sh\necho "$@" > "%s.args"\n' "$stub" >"$stub"
+chmod +x "$stub"
+deploy_master "$stub" /charts /kc /rendered "$custom" >/dev/null
+assert_contains "$(cat "$stub.args")" "--helm-values /rendered/helm-values.yaml --helm-values ${custom}/10-a.yaml --helm-values ${custom}/20-b.yaml" "custom values appended in order"
+assert_eq "0" "$(grep -c ignored "$stub.args")" "non-yaml custom files ignored"
+deploy_master "$stub" /charts /kc /rendered /nonexistent-dir >/dev/null
+assert_eq "1" "$(grep -o -- '--helm-values' "$stub.args" | wc -l)" "missing custom dir adds nothing"
+rm -rf "$custom" "$stub" "$stub.args"
 finish

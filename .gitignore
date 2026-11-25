@@ -5,3 +5,4 @@ secrets/*
 *kubeconfig*
 config.env
 .superpowers/
+custom/

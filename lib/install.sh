@@ -58,17 +58,26 @@ install_issuers_when_ready() {
     certificate/local-kind-ca -n cert-manager --timeout=10s
 }
 
+# deploy_master <installer> <charts_dir> <kubeconfig> <rendered_dir> [custom_dir]
+# Every *.yaml in custom_dir (sorted) is appended as an extra --helm-values
+# file after the rendered one; the installer lets later files win.
 # --skip-seed-validation: once the Seed exists its kubeconfig points at the
 # in-cluster API address, which the host-side installer cannot resolve, so the
 # preflight would fail every re-run.
-# deploy_master <installer> <charts_dir> <kubeconfig> <rendered_dir>
 deploy_master() {
-  local installer="$1" charts="$2" kubeconfig="$3" rendered="$4"
+  local installer="$1" charts="$2" kubeconfig="$3" rendered="$4" custom="${5:-}" f
+  local -a extra=()
+  if [ -n "$custom" ] && [ -d "$custom" ]; then
+    for f in "$custom"/*.yaml; do
+      [ -f "$f" ] && extra+=(--helm-values "$f")
+    done
+  fi
   echodate "Running kubermatic-installer deploy kubermatic-master."
   KUBECONFIG="$kubeconfig" "$installer" deploy kubermatic-master \
     --charts-directory "$charts" \
     --config "${rendered}/kubermatic.yaml" \
     --helm-values "${rendered}/helm-values.yaml" \
+    "${extra[@]}" \
     --storageclass copy-default \
     --disable-telemetry \
     --skip-seed-validation kubermatic

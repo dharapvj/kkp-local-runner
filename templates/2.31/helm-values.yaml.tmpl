@@ -21,7 +21,21 @@ envoyProxy:
             - port: 443
               nodePort: 30443
 
+# Light footprint for a single-node kind cluster.
+cert-manager:
+  resources:
+    requests:
+      cpu: 10m
+  webhook:
+    resources:
+      requests:
+        cpu: 10m
+
 dex:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 20m
   ingress:
     enabled: false
   config:

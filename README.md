@@ -38,6 +38,18 @@ Re-run `up` with `RECREATE_CLUSTER=false` to reuse the existing cluster.
 The 4 pull-through registry mirrors (`kind-registry-*`) persist across `down`;
 remove them with `podman rm -f kind-registry-{docker,quay,registryk8s,ghcr}`.
 
+## Customizing
+- **Defaults** live in `templates/2.31/` (committed, so no real secrets there):
+  `helm-values.yaml.tmpl` (`--helm-values`) and `kubermatic.yaml.tmpl`
+  (`--config`, the KubermaticConfiguration). `__KKP_DOMAIN__` and
+  `__SECRET_<NAME>__` tokens are substituted (secrets come from `secrets/secrets.env`).
+- **Your own overrides**: create a `custom/` directory (gitignored). Every
+  `custom/*.yaml` is passed as an extra `--helm-values` file, in sorted order,
+  after the rendered one, so later files win (e.g. `custom/10-resources.yaml`).
+  `custom/*.yaml.tmpl` files are rendered first and may use the tokens above.
+  There is no overlay for the KubermaticConfiguration (the installer takes a
+  single `--config`); edit `templates/2.31/kubermatic.yaml.tmpl` for that.
+
 ## Tests
 `tests/run.sh` (unit tests, no cluster needed) and `shellcheck kkp-local.sh lib/*.sh tests/*.sh`.
 

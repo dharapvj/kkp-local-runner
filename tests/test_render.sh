@@ -44,6 +44,9 @@ export KKP_DOMAIN=kkp.1.2.3.4.nip.io
 assert_ok "shipped templates render" render_templates templates/2.31 "$tmp/r"
 assert_eq "0" "$(grep -rc '__[A-Z_]*__' "$tmp/r" | awk -F: '{s+=$2} END {print s}')" "no tokens left"
 assert_contains "$(cat "$tmp/r/helm-values.yaml")" "nodePort: 30443" "gateway nodeport pinned"
+assert_contains "$(cat "$tmp/r/helm-values.yaml")" "replicaCount: 1" "dex single replica"
+assert_contains "$(cat "$tmp/r/kubermatic.yaml")" "defaultApplicationCatalog" "application catalog disabled"
+assert_contains "$(cat "$tmp/r/kubermatic.yaml")" "masterController:" "light resource requests for kubermatic components"
 
 rm -rf "$tmp"
 finish

@@ -16,6 +16,22 @@ spec:
       # and others must be able to trust the dex endpoint, and a self-signed
       # leaf cert (CA:FALSE) can never be its own trust anchor.
       name: ca-issuer
+  # Light footprint for a single-node kind cluster.
+  applications:
+    defaultApplicationCatalog:
+      enable: false
+  api:
+    resources:
+      requests:
+        cpu: 100m
+  masterController:
+    resources:
+      requests:
+        cpu: 20m
+  ui:
+    resources:
+      requests:
+        cpu: 100m
   featureGates:
     OIDCKubeCfgEndpoint: true
     OpenIDAuthPlugin: true

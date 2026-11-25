@@ -78,12 +78,17 @@ cmd_up() {
 
   rm -rf "$RENDERED_DIR"
   render_templates "${ROOT}/templates/2.31" "$RENDERED_DIR"
+  # optional user overlay (gitignored): custom/*.yaml are extra helm values,
+  # custom/*.yaml.tmpl may use __KKP_DOMAIN__ / __SECRET_*__ tokens
+  if [ -d "${ROOT}/custom" ]; then
+    render_templates "${ROOT}/custom" "${RENDERED_DIR}/custom"
+  fi
 
   # The installer blocks at Gateway readiness until the CA issuer exists.
   install_issuers_when_ready "$KUBECONFIG_FILE" "$RENDERED_DIR" &
   ISSUER_PID=$!
   trap 'kill "$ISSUER_PID" 2>/dev/null || true; hand_back_files' EXIT
-  if ! deploy_master "${kkp_dir}/kubermatic-installer" "${kkp_dir}/charts" "$KUBECONFIG_FILE" "$RENDERED_DIR"; then
+  if ! deploy_master "${kkp_dir}/kubermatic-installer" "${kkp_dir}/charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"; then
     return 1
   fi
   if ! wait "$ISSUER_PID"; then

@@ -57,6 +57,13 @@ for f in glob.glob('$tmp/on/*.yaml'):
     list(yaml.safe_load_all(open(f)))
 "; then echo "  ok: all rendered files are valid YAML"; else echo "  FAIL: invalid YAML rendered"; FAILED=1; fi
 
+# --- settings.yaml: a freshly created KubermaticSetting needs every required field
+for f in displayAPIDocs displayDemoInfo displayTermsOfService enableDashboard enableExternalClusterImport enableOIDCKubeconfig \
+  mlaAlertmanagerPrefix mlaGrafanaPrefix restrictProjectCreation restrictProjectDeletion restrictProjectModification userProjectsLimit; do
+  assert_contains "$(cat "$tmp/on/settings.yaml")" "  ${f}:" "settings has required field ${f}"
+done
+assert_contains "$(cat "$tmp/on/settings.yaml")" "mlaGrafanaPrefix: grafana-user" "user-cluster grafana prefix matches the IAP host"
+
 # --- deploy functions
 stub="$tmp/installer"
 printf '#!/bin/sh\necho "$@" > "%s.args"\n' "$stub" >"$stub"; chmod +x "$stub"

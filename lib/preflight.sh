@@ -27,6 +27,14 @@ preflight_host() {
   if ! mountpoint -q /sys/fs/bpf 2>/dev/null; then
     echodate "WARNING: /sys/fs/bpf is not mounted; fix: sudo mount -t bpf bpf /sys/fs/bpf"
   fi
+  local switches=""
+  if [ "${SEED_MLA:-false}" = true ]; then switches+="SEED_MLA "; fi
+  if [ "${USERCLUSTER_MLA:-false}" = true ]; then switches+="USERCLUSTER_MLA "; fi
+  if [ -n "${USERCLUSTER:-}" ]; then switches+="USERCLUSTER "; fi
+  if [ -n "$switches" ] && declare -F memory_warning >/dev/null; then
+    # shellcheck disable=SC2086  # word-splitting the switch list is intended
+    memory_warning "$(memory_available_mb)" "$(memory_needed_mb "$(memory_estimate_mb $switches)")" "${switches% }"
+  fi
   local pids conf="${KKP_CONTAINERS_CONF:-/etc/containers/containers.conf}"
   # `|| true`: absent conf files make grep fail, which must not abort `up`.
   pids="$(grep -hs '^pids_limit' "$conf" "${conf%.conf}.conf.d"/*.conf 2>/dev/null | tail -n1 | tr -dc '0-9' || true)"

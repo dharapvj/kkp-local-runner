@@ -1,4 +1,59 @@
 {{#IF USERCLUSTER_MLA}}
+# Small footprint for a single-node kind cluster (see docs/memory-budget.md).
+# Replica/size settings follow the earlier ArgoCD-based local overlay.
+loki-distributed:
+  loki:
+    structuredConfig:
+      ingester:
+        lifecycler:
+          ring:
+            replication_factor: 1
+  ingester:
+    replicas: 1
+  distributor:
+    replicas: 1
+cortex:
+  config:
+    ingester:
+      lifecycler:
+        ring:
+          replication_factor: 1
+  alertmanager:
+    replicas: 1
+    persistentVolume:
+      size: 1Gi
+  distributor:
+    replicas: 1
+  ingester:
+    replicas: 1
+  querier:
+    replicas: 1
+  memcached-blocks:
+    replicaCount: 1
+  memcached-blocks-index:
+    replicaCount: 1
+  memcached-blocks-metadata:
+    replicaCount: 1
+  compactor:
+    persistentVolume:
+      size: 1Gi
+  store_gateway:
+    persistentVolume:
+      size: 1Gi
+consul:
+  server:
+    replicas: 1
+    resources:
+      requests:
+        cpu: 20m
+        memory: 100Mi
+minio:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
 iap:
   oidc_issuer_url: https://__KKP_DOMAIN__/dex
   certIssuer:

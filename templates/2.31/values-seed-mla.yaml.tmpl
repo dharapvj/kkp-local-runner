@@ -1,4 +1,40 @@
 {{#IF SEED_MLA}}
+# Small footprint for a single-node kind cluster (see docs/memory-budget.md).
+prometheus:
+  replicas: 1
+  storageSize: 5Gi
+  tsdb:
+    retentionTime: 2d
+  containers:
+    prometheus:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          cpu: "1"
+          memory: 1Gi
+    backup:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 200m
+          memory: 256Mi
+alertmanager:
+  replicaCount: 1
+loki:
+  singleBinary:
+    persistence:
+      size: 5Gi
+    resources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: "1"
+        memory: 512Mi
 iap:
   oidc_issuer_url: https://__KKP_DOMAIN__/dex
   certIssuer:

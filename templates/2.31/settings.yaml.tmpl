@@ -4,6 +4,19 @@ metadata:
   name: globalsettings
 spec:
   defaultNodeCount: 1
+  displayAPIDocs: true
+  displayDemoInfo: true
+  displayTermsOfService: false
+  enableDashboard: true
+  enableExternalClusterImport: true
+  enableOIDCKubeconfig: false
+  # the dashboard builds the user-cluster MLA links as <prefix>.<domain>
+  mlaAlertmanagerPrefix: alertmanager-user
+  mlaGrafanaPrefix: grafana-user
+  restrictProjectCreation: false
+  restrictProjectDeletion: false
+  restrictProjectModification: false
+  userProjectsLimit: 5
   customLinks:
 {{#IF SEED_MLA}}
     - icon: ""

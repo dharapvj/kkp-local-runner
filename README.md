@@ -116,6 +116,13 @@ limits or 5xx). Real errors (bad values, rendering failures) are not retried. Re
 already succeeded are skipped on a retry. `INSTALL_RETRIES` (default 3) and `INSTALL_RETRY_SLEEP`
 (default 15 s, times the attempt number) tune it; `INSTALL_RETRIES=1` disables retrying.
 
+### If the worker join fails with a kubeadm `v1beta3` error
+KKP 2.31 writes the user cluster's join config as `kubeadm.k8s.io/v1beta3`, which newer kubeadm
+versions can no longer read, and the worker uses the kubeadm from the kind node. Find the highest
+kubeadm that still reads it with `bash scripts/probe-kubeadm.sh` (downloads and checksum-verifies
+each one; no cluster needed), then set `KIND_NODE_IMAGE=kindest/node:<that version>` in
+`config.env`, delete the cluster (`./kkp-local.sh down`) and run `up` again.
+
 ## Machine tuning
 ```
 KIND_CPUS=8                              # cap the node's and worker's CPU (podman update --cpus)

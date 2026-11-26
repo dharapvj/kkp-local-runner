@@ -70,6 +70,7 @@ nn="$(mktemp -d)"; : >"$nn/events"
 kubectl() {
   case "$*" in
     *"annotate cluster"*) echo "ANNOTATE $*" >>"$nn/events"; : >"$nn/nudged" ;;
+    *"get endpoints"*) printf 10.0.0.1 ;;
     *"get svc mla-gateway-ext"*) [ -f "$nn/nudged" ] && [ -z "${NEVER:-}" ] && printf 31581 || return 1 ;;
   esac
   return 0
@@ -82,6 +83,29 @@ assert_contains "$(cat "$nn/events")" "--overwrite" "overwritten so a later nudg
 NEVER=1 MLA_TUNNEL_WAIT_SLEEP=0 tunnels_add_mla_gateway /kc demo >/dev/null 2>&1 || true
 assert_eq "2" "$(grep -c ANNOTATE "$nn/events")" "never appearing: nudged twice, not endlessly"
 unset -f kubectl; rm -rf "$nn"
+
+# --- the service exists before its pod runs: the tunnel (kubectl port-forward) must wait for a ready endpoint,
+# otherwise it fails with "pod is not running" and nothing listens on the NodePort (agents: connection refused)
+ep="$(mktemp -d)"; : >"$ep/polls"; : >"$ep/started"
+# shellcheck disable=SC2317  # stubs, called indirectly
+kubectl() {
+  case "$*" in
+    *"get svc mla-gateway-ext"*) printf 30284 ;;
+    *"get endpoints mla-gateway-ext"*) echo x >>"$ep/polls"; [ "$(wc -l <"$ep/polls")" -gt "${EP_AFTER:-3}" ] && printf '10.244.0.9' ;;
+  esac
+  return 0
+}
+# shellcheck disable=SC2317
+tunnels_start() { echo "$(wc -l <"$ep/polls") polls" >>"$ep/started"; }
+MLA_TUNNEL_WAIT_SLEEP=0 tunnels_add_mla_gateway /kc demo >/dev/null 2>&1
+assert_eq "4 polls" "$(cat "$ep/started")" "tunnel starts only once the gateway has a ready endpoint"
+: >"$ep/polls"; : >"$ep/started"
+out="$(EP_AFTER=9999 MLA_TUNNEL_WAIT_ATTEMPTS=3 MLA_TUNNEL_WAIT_SLEEP=0 tunnels_add_mla_gateway /kc demo 2>&1)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "never ready: fails"
+assert_eq "0" "$(wc -c <"$ep/started")" "and the tunnel is not started"
+assert_contains "$out" "no ready pod" "the warning says the pod is not ready"
+unset -f kubectl tunnels_start; rm -rf "$ep"
+source lib/worker.sh
 
 # --- the warning that suggests `usercluster tunnels <name> start` must be copy-pasteable from the laptop
 out="$(KKP_REMOTE_HOST=user@192.0.2.10 MLA_TUNNEL_WAIT_SLEEP=0 MLA_TUNNEL_WAIT_ATTEMPTS=1 bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; kubectl() { return 1; }; tunnels_add_mla_gateway /kc demo" 2>&1)"
@@ -117,6 +141,7 @@ echo "\$*" >> "$tt/kubectl.calls"
 case "\$*" in
   *port-forward*) exec -a "kubectl port-forward \$*" sleep 25 ;;
   *"get cluster"*address.port*) printf 30436 ;;
+  *"get endpoints mla-gateway-ext"*) printf 10.0.0.1 ;;
   *"get svc konnectivity-server"*) printf 31203 ;;
   *"get svc mla-gateway-ext"*)
     n=\$(cat "$tt/svc.n" 2>/dev/null || echo 0); n=\$((n+1)); echo \$n >"$tt/svc.n"

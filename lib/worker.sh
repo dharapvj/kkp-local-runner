@@ -158,13 +158,19 @@ tunnels_start() {
 # for its mla-gateway-ext service (the cluster controller creates it a moment later), then start
 # the missing tunnel. Returns 1 if the service never appears.
 tunnels_add_mla_gateway() {
-  local kubeconfig="$1" name="$2" ns i
+  local kubeconfig="$1" name="$2" ns i not_ready=false
   local attempts="${MLA_TUNNEL_WAIT_ATTEMPTS:-36}"
   ns="cluster-$(cluster_id_for "$name")"
   for ((i = 1; i <= attempts; i++)); do
     if kubectl --kubeconfig "$kubeconfig" get svc mla-gateway-ext -n "$ns" >/dev/null 2>&1; then
-      tunnels_start "$kubeconfig" "$name"
-      return
+      # the service exists before its pod runs; port-forward fails ("pod is not running") until there is a
+      # ready endpoint, and then nothing would listen on the NodePort
+      if [ -n "$(kubectl --kubeconfig "$kubeconfig" get endpoints mla-gateway-ext -n "$ns" \
+        -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null)" ]; then
+        tunnels_start "$kubeconfig" "$name"
+        return
+      fi
+      not_ready=true
     fi
     # KKP's MLA datasource controller can give up for good when it ran before the project's Grafana org
     # existed (it never retries on its own). A forced reconcile (twice at most) wakes it up; it only helps
@@ -176,6 +182,10 @@ tunnels_add_mla_gateway() {
     fi
     sleep "${MLA_TUNNEL_WAIT_SLEEP:-5}"
   done
+  if [ "$not_ready" = true ]; then
+    echodate "WARNING: service mla-gateway-ext in ${ns} has no ready pod yet (kubectl -n ${ns} get pods); MLA data cannot reach the seed until its tunnel runs. Later: $(kkp_cmd usercluster tunnels "${name}" start)"
+    return 1
+  fi
   echodate "WARNING: service mla-gateway-ext did not appear in ${ns}; MLA data cannot reach the seed until its tunnel runs. Later: $(kkp_cmd usercluster tunnels "${name}" start)"
   return 1
 }

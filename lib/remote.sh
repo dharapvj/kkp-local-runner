@@ -130,8 +130,24 @@ remote_sync() {
 remote_fetch() {
   local host="$1" dir="$REMOTE_DIR" out="${ROOT}/remote/${1}"
   mkdir -p "$out" && chmod 700 "$out" || return 1
-  scp "${REMOTE_OPTS[@]}" "${host}:${dir}/*-admin.kubeconfig" "${out}/" || echodate "No admin kubeconfigs found on ${host} (no user cluster joined yet?)."
-  chmod 600 "$out"/*-admin.kubeconfig 2>/dev/null || true
+  # list first, so the outcome is explicit: which kubeconfigs exist there, whether they are readable, what was copied
+  local listing f
+  listing="$(ssh "${REMOTE_OPTS[@]}" "$host" "cd ${dir} && ls -l *-admin.kubeconfig 2>&1; true")" || listing=""
+  if [[ "$listing" != *-admin.kubeconfig* ]] || [[ "$listing" == *"No such file"* ]]; then
+    echodate "WARNING: no user-cluster kubeconfig (*-admin.kubeconfig) in ${dir} on ${host}: the cluster was not created/joined yet, or the run failed before that. See ${out}/logs/latest.log."
+  else
+    echodate "On ${host}:"
+    printf '  %s\n' "$listing"
+    while read -r f; do
+      [ -n "$f" ] || continue
+      if scp "${REMOTE_OPTS[@]}" "${host}:${dir}/${f}" "${out}/"; then
+        chmod 600 "${out}/${f}" 2>/dev/null || true
+        echodate "Fetched ${out}/${f}"
+      else
+        echodate "Error: could not copy ${f} from ${host} (owned by root? run: ssh ${host} sudo chown \$USER ${dir}/${f})" >&2
+      fi
+    done < <(awk '{print $NF}' <<<"$listing" | grep -- '-admin.kubeconfig$' || true)
+  fi
   mkdir -p "${out}/logs" && chmod 700 "${out}/logs" || return 1
   scp "${REMOTE_OPTS[@]}" "${host}:${dir}/logs/*.log" "${out}/logs/" 2>/dev/null || echodate "No run logs on ${host} yet."
   chmod 600 "${out}/logs"/*.log 2>/dev/null || true

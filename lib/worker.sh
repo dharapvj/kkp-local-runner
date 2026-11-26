@@ -168,7 +168,7 @@ tunnels_add_mla_gateway() {
     fi
     sleep "${MLA_TUNNEL_WAIT_SLEEP:-5}"
   done
-  echodate "WARNING: service mla-gateway-ext did not appear in ${ns}; MLA data cannot reach the seed until its tunnel runs. Later: ./kkp-local.sh usercluster tunnels ${name} start"
+  echodate "WARNING: service mla-gateway-ext did not appear in ${ns}; MLA data cannot reach the seed until its tunnel runs. Later: $(kkp_cmd usercluster tunnels "${name}" start)"
   return 1
 }
 

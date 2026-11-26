@@ -33,6 +33,8 @@ assert_contains "$out" "3 minors" "message mentions the skew limit"
 out="$(pick_k8s_version v1.33.1 v1.33.99 "${offered[@]}" 2>&1)"; rc=$?
 assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "version not offered refused"
 assert_contains "$out" "not offered" "message says not offered"
+out="$(KKP_REMOTE_HOST=user@1.2.3.4 pick_k8s_version v1.35.8 "" 2>&1)"
+assert_contains "$out" "./kkp-local.sh remote user@1.2.3.4 usercluster versions" "the 'versions' hint is the remote command on a remote run"
 assert_fail "no offered version in range fails" pick_k8s_version v1.31.0 "" v1.36.0 v1.37.1
 out="$(pick_k8s_version v1.35.8 "" v1.33.13 v1.34.2 v1.34.13 v1.36.3 v1.36.4 v1.37.0 2>&1)"
 assert_contains "$out" "offered minors: 1.33 1.34 1.36 1.37" "the failure lists the minors that ARE offered"
@@ -40,6 +42,15 @@ assert_contains "$out" "KIND_NODE_IMAGE" "and says how to fix it from the node s
 out="$(pick_k8s_version v1.35.8 "" 2>&1)"
 assert_contains "$out" "no versions were read" "an empty offered list is reported as such, not as a minor mismatch"
 assert_fail "no offered versions at all fails" pick_k8s_version v1.33.1 ""
+
+# --- usercluster_kubectl_hint: where to find the kubeconfig, from where the user is typing
+out="$(unset KKP_REMOTE_HOST; usercluster_kubectl_hint demo /srv/kkp/demo-admin.kubeconfig)"
+assert_contains "$out" "kubectl --kubeconfig /srv/kkp/demo-admin.kubeconfig get nodes" "local run: the file on this machine"
+assert_eq "1" "$(wc -l <<<"$out" | tr -d ' ')" "one line"
+out="$(KKP_REMOTE_HOST=user@1.2.3.4 usercluster_kubectl_hint demo /home/user/kkp-local-runner/demo-admin.kubeconfig)"
+assert_contains "$out" "./kkp-local.sh remote user@1.2.3.4 fetch" "remote run: fetch it first (the file is on the other machine)"
+assert_contains "$out" "kubectl --kubeconfig ./remote/user@1.2.3.4/demo-admin.kubeconfig get nodes" "then use the fetched copy"
+assert_eq "0" "$(grep -c '/home/user/kkp-local-runner' <<<"$out")" "the path on the host is not shown as if it were usable here"
 
 # --- offered_minors <versions...>
 assert_eq "1.33 1.34 1.36" "$(offered_minors v1.33.13 v1.34.2 v1.34.13 v1.36.3 | tr '\n' ' ' | sed 's/ $//')" "distinct minors, sorted"

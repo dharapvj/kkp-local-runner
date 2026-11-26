@@ -124,6 +124,13 @@ assert_eq "" "$(API_ERROR=1 cluster_edition /kc 2>/dev/null)" "cluster_edition p
 assert_eq "1" "$(API_ERROR=1 cluster_edition /kc >/dev/null 2>&1; [ $? -ne 0 ] && echo 1 || echo 0)" "and fails"
 unset -f kubectl
 
+# the recreate advice is copy-pasteable from the laptop too
+kubectl() { case "$*" in *"get deploy"*kubermatic-operator*) printf '%s' "quay.io/kubermatic/kubermatic:v2.31.4" ;; esac; }
+out="$(KKP_REMOTE_HOST=user@1.2.3.4 edition_guard /kc ee 2>&1)"
+assert_contains "$out" "./kkp-local.sh remote user@1.2.3.4 down" "edition guard: down via remote"
+assert_contains "$out" "./kkp-local.sh remote user@1.2.3.4 up" "edition guard: up via remote"
+unset -f kubectl
+
 # --- I2: the guard for a REUSED cluster runs from the kind cluster name, before anything is touched
 kind() {
   case "$*" in

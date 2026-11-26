@@ -45,7 +45,7 @@ assert_contains "$(printf 'Error: last' | col)" "Error: last" "a last line witho
 
 # streaming: a line must come out before the input ends (live output, not buffered to the end)
 start="$(date +%s)"
-{ echo 'Error: early'; sleep 2; } | KKP_COLOR=always bash "$root/scripts/colorize.sh" | { read -r l; echo "$(( $(date +%s) - start ))" >"$(dirname "$0")/.lat.$$"; cat >/dev/null; }
+{ echo 'Error: early'; sleep 2; } | KKP_COLOR=always bash "$root/scripts/colorize.sh" | { read -r _; echo "$(( $(date +%s) - start ))" >"$(dirname "$0")/.lat.$$"; cat >/dev/null; }
 assert_eq "1" "$([ "$(cat "$(dirname "$0")/.lat.$$")" -le 1 ] && echo 1 || echo 0)" "lines are flushed immediately (live output)"
 rm -f "$(dirname "$0")/.lat.$$"
 finish

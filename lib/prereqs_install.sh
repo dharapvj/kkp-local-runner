@@ -173,7 +173,7 @@ prereqs_plan() {
 prereqs_install() {
   local plan ans arch tmpd rc
   if [ "$(detect_distro_family)" != debian ]; then
-    echo "Error: automatic install supports Debian/Ubuntu only. Install kind, helm, kubectl, podman, curl and tmux yourself, then run: ./kkp-local.sh prereqs check" >&2
+    echo "Error: automatic install supports Debian/Ubuntu only. Install kind, helm, kubectl, podman, curl and tmux yourself, then run: $(kkp_cmd prereqs check)" >&2
     return 1
   fi
   plan="$(prereqs_plan)"
@@ -253,5 +253,5 @@ _prereqs_apply() {
   if ! mountpoint -q "${KKP_BPFFS_PATH:-/sys/fs/bpf}" 2>/dev/null; then
     mount -t bpf bpf "${KKP_BPFFS_PATH:-/sys/fs/bpf}" || echodate "WARNING: could not mount bpffs; cilium user clusters need it."
   fi
-  echodate "Done. Verify with: ./kkp-local.sh prereqs check"
+  echodate "Done. Verify with: $(kkp_cmd prereqs check)"
 }

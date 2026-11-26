@@ -185,16 +185,16 @@ remote_run() {
     fi
     remote_sync "$host" || return 1
     # tmux keeps the run alive if the SSH connection drops; the sudo prompt appears in the session
-    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux -u new-session -s ${session} 'export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
+    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux -u new-session -s ${session} 'export LANG=C.UTF-8 LC_ALL=C.UTF-8 KKP_REMOTE_HOST=${host}; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
   else
     if remote_is_long "$@"; then
       echodate "WARNING: no tmux on ${host}; running in the foreground (a dropped connection will stop the run)."
     fi
     remote_sync "$host" || return 1
     if remote_is_long "$@"; then
-      ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*"
+      ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8 KKP_REMOTE_HOST=${host}; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*"
     else
-      ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && ./kkp-local.sh $*"
+      ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8 KKP_REMOTE_HOST=${host}; cd ${dir} && ./kkp-local.sh $*"
     fi
   fi
 }

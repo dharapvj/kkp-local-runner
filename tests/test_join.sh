@@ -64,6 +64,13 @@ assert_eq "700" "$(stat -c %a "$sd/demo")" "state dir created 700"
 assert_ok "own 700 dir accepted" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
 chmod 777 "$sd/demo"
 assert_fail "world-writable state dir refused" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
+# --- the warning that suggests `usercluster tunnels <name> start` must be copy-pasteable from the laptop
+out="$(KKP_REMOTE_HOST=user@192.0.2.10 MLA_TUNNEL_WAIT_SLEEP=0 MLA_TUNNEL_WAIT_ATTEMPTS=1 bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; kubectl() { return 1; }; tunnels_add_mla_gateway /kc demo" 2>&1)"
+assert_contains "$out" "./kkp-local.sh remote user@192.0.2.10 usercluster tunnels demo start" "remote run: the warning includes the host"
+out="$(unset KKP_REMOTE_HOST; MLA_TUNNEL_WAIT_SLEEP=0 MLA_TUNNEL_WAIT_ATTEMPTS=1 bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; kubectl() { return 1; }; tunnels_add_mla_gateway /kc demo" 2>&1)"
+assert_contains "$out" "./kkp-local.sh usercluster tunnels demo start" "local run: unchanged"
+assert_eq "0" "$(grep -c 'remote' <<<"$out")" "and no 'remote' in it"
+
 # --- usercluster_admin_kubeconfig: writes the admin kubeconfig privately; a failed read must not leave an empty file
 ak="$(mktemp -d)"
 # shellcheck disable=SC2317  # kubectl stub, called indirectly

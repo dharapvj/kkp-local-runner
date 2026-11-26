@@ -23,4 +23,10 @@ assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "issuer job fails when ce
 assert_contains "$out" "failed after" "issuer failure is reported"
 
 rm -rf "$stubs"
+
+# --- kkp_cmd: how to type a follow-up command (through `remote <host>` when this run came from there)
+assert_eq "./kkp-local.sh usercluster tunnels demo start" "$(unset KKP_REMOTE_HOST; kkp_cmd usercluster tunnels demo start)" "local run: plain command"
+assert_eq "./kkp-local.sh remote user@192.0.2.10 usercluster tunnels demo start" "$(KKP_REMOTE_HOST=user@192.0.2.10 kkp_cmd usercluster tunnels demo start)" "remote run: the command to copy-paste from the laptop"
+assert_eq "./kkp-local.sh remote box up" "$(KKP_REMOTE_HOST=box kkp_cmd up)" "single word"
+assert_eq "./kkp-local.sh up" "$(KKP_REMOTE_HOST="" kkp_cmd up)" "empty KKP_REMOTE_HOST counts as local"
 finish

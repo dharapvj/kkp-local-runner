@@ -137,7 +137,7 @@ edition_guard() {
     return 1
   fi
   if [ -n "$have" ] && [ "$have" != "$2" ]; then
-    echo "Error: the cluster runs the ${have} edition but EDITION=${2}. Switching in place is not supported: recreate the cluster (./kkp-local.sh down, then up)." >&2
+    echo "Error: the cluster runs the ${have} edition but EDITION=${2}. Switching in place is not supported: recreate the cluster ($(kkp_cmd down), then $(kkp_cmd up))." >&2
     return 1
   fi
 }

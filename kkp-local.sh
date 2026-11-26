@@ -216,7 +216,7 @@ EOT
     proxy_hint "$KKP_DOMAIN" "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT" "$(detect_ip)" "$SEED_MLA" "$USERCLUSTER_MLA" "$SEED_NAME"
   fi
   if [ -n "$USERCLUSTER" ]; then
-    echo "  User cluster '${USERCLUSTER}': kubectl --kubeconfig ${ROOT}/${USERCLUSTER}-admin.kubeconfig get nodes"
+    usercluster_kubectl_hint "$USERCLUSTER" "${ROOT}/${USERCLUSTER}-admin.kubeconfig"
   fi
 }
 
@@ -240,7 +240,7 @@ cmd_status() {
 
 require_cluster() {
   if [ ! -f "$KUBECONFIG_FILE" ]; then
-    echo "Error: no cluster found (${KUBECONFIG_FILE} missing); run '$0 up' first." >&2
+    echo "Error: no cluster found (${KUBECONFIG_FILE} missing); run '$(kkp_cmd up)' first." >&2
     return 1
   fi
 }

@@ -22,6 +22,17 @@ retry() {
   done
 }
 
+# kkp_cmd <args...>: how to type a follow-up command in a message. A run that was started through
+# `./kkp-local.sh remote <host> ...` has KKP_REMOTE_HOST set, and the command must then be the remote form
+# (the user copies it from the message and runs it on their own machine).
+kkp_cmd() {
+  if [ -n "${KKP_REMOTE_HOST:-}" ]; then
+    printf './kkp-local.sh remote %s %s' "$KKP_REMOTE_HOST" "$*"
+  else
+    printf './kkp-local.sh %s' "$*"
+  fi
+}
+
 # require_bins <bin...>: returns 1 naming the first binary not on PATH.
 require_bins() {
   local bin

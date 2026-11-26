@@ -38,6 +38,12 @@ assert_eq "0" "$(grep -cE '^(WARN|FAIL)' <<<"$out")" "healthy host: no WARN/FAIL
 assert_contains "$out" "ok: binaries" "healthy host: binaries ok"
 assert_eq "0" "$(grep -ci wsl <<<"$out")" "native host output never mentions WSL"
 
+# follow-up commands in messages carry the remote host when the run came from `remote`
+rm -f "$tmp/bin/kind"
+assert_contains "$(KKP_REMOTE_HOST=user@1.2.3.4 good prereqs_check)" "run: ./kkp-local.sh remote user@1.2.3.4 prereqs install" "missing tool: the install hint is the remote command"
+assert_contains "$(unset KKP_REMOTE_HOST; good prereqs_check)" "run: ./kkp-local.sh prereqs install" "local: plain"
+stub kind 'echo "kind v0.33.0 go1.24.2 linux/amd64"'
+
 # missing kind -> FAIL naming it
 rm "$tmp/bin/kind"
 out="$(good prereqs_check)"; rc=$?

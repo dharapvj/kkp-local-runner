@@ -61,6 +61,11 @@ assert_eq "0" "$(grep -c $'\033' <<<"$out")" "NO_COLOR: plain output"
 out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig bash "$cli" usercluster versions 2>&1)"
 assert_eq "0" "$(grep -c $'\033' <<<"$out")" "not a terminal and not forced: plain output (logs and pipes stay clean)"
 
+out="$(KKP_REMOTE_HOST=user@1.2.3.4 KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run usercluster versions)"
+assert_contains "$out" "run './kkp-local.sh remote user@1.2.3.4 up' first" "'no cluster' hint is the remote command on a remote run"
+out="$(unset KKP_REMOTE_HOST; KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run usercluster versions)"
+assert_contains "$out" "run './kkp-local.sh up' first" "and the plain one locally"
+
 # create needs the secrets (owner email): refuses before touching the cluster
 touch "$stubs/fake-kubeconfig"
 out="$(KKP_KUBECONFIG_FILE="$stubs/fake-kubeconfig" KKP_SECRETS_FILE=/nonexistent/secrets.env run usercluster create demo)"; rc=$?

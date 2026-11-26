@@ -37,6 +37,16 @@ _minor() {
   echo "${v%%.*}"
 }
 
+# usercluster_kubectl_hint <name> <admin_kubeconfig_path>: how to use the cluster from where the user is typing.
+# On a remote run the file is on the other machine, so it has to be fetched first.
+usercluster_kubectl_hint() {
+  if [ -n "${KKP_REMOTE_HOST:-}" ]; then
+    echo "  User cluster '${1}': $(kkp_cmd fetch), then: kubectl --kubeconfig ./remote/${KKP_REMOTE_HOST}/${1}-admin.kubeconfig get nodes"
+  else
+    echo "  User cluster '${1}': kubectl --kubeconfig ${2} get nodes"
+  fi
+}
+
 # offered_minors <versions...>: the distinct "major.minor" values, sorted.
 offered_minors() {
   local v
@@ -84,7 +94,7 @@ pick_k8s_version() {
   v="$(for c in "$@"; do [ "$(_minor "$c")" = "$km" ] && echo "$c"; done | sort -V | tail -n1)"
   if [ -z "$v" ]; then
     if [ "$#" -eq 0 ]; then
-      echo "Error: no versions were read from the cluster webhook, so none can be chosen (see the webhook output above; './kkp-local.sh usercluster versions' shows what it says)." >&2
+      echo "Error: no versions were read from the cluster webhook, so none can be chosen (see the webhook output above; '$(kkp_cmd usercluster versions)' shows what it says)." >&2
     else
       echo "Error: no offered Kubernetes version has the kubelet's minor (${kubelet}); offered minors: $(offered_minors "$@" | tr '\n' ' ' | sed 's/ $//'). Change KIND_NODE_IMAGE to one of those minors (the worker's kubelet is the node's version), or set USERCLUSTER_K8S_VERSION to an offered version within the skew." >&2
     fi

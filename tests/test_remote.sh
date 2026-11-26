@@ -128,6 +128,14 @@ assert_contains "$(cat "$tmp/tar.args")" "--exclude=logs" "tar fallback excludes
 assert_contains "$(cat "$tmp/tar.args")" "--exclude=secrets" "and still the secrets"
 rm -f "$stubs/tar"
 
+# the run on the host knows which host it came from (so its messages can print copy-pasteable commands)
+reset; remote_run kkp-box up >/dev/null 2>&1
+assert_contains "$(calls)" "KKP_REMOTE_HOST=kkp-box" "tmux run: KKP_REMOTE_HOST is set"
+reset; remote_run kkp-box status >/dev/null 2>&1
+assert_contains "$(calls)" "KKP_REMOTE_HOST=kkp-box" "short run: KKP_REMOTE_HOST is set"
+reset; HOST_TMUX_RC=1 remote_run kkp-box prereqs install >/dev/null 2>&1
+assert_contains "$(calls)" "KKP_REMOTE_HOST=kkp-box" "no-tmux fallback: KKP_REMOTE_HOST is set"
+
 # --- long vs short commands
 reset; remote_run kkp-box up >/dev/null 2>&1
 c="$(calls)"

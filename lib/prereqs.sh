@@ -22,7 +22,7 @@ check_binaries() {
     command -v "$b" >/dev/null 2>&1 || missing+="${b} "
   done
   if [ -n "$missing" ]; then
-    _pc_fail binaries "missing: ${missing% }; run: ./kkp-local.sh prereqs install"
+    _pc_fail binaries "missing: ${missing% }; run: $(kkp_cmd prereqs install)"
   else
     _pc_ok binaries "kind helm kubectl podman curl present"
   fi
@@ -35,7 +35,7 @@ check_kind_version() {
   if [ -n "$v" ] && version_ge "$v" "$KKP_MIN_KIND"; then
     _pc_ok "kind version" "$v"
   else
-    _pc_fail "kind version" "${v:-unknown}, need >= ${KKP_MIN_KIND}; run: ./kkp-local.sh prereqs install"
+    _pc_fail "kind version" "${v:-unknown}, need >= ${KKP_MIN_KIND}; run: $(kkp_cmd prereqs install)"
   fi
 }
 
@@ -100,7 +100,7 @@ check_pids_limit() {
   if [ -n "$pids" ] && { [ "$pids" -ge 16384 ] || [ "$pids" -le 0 ]; }; then
     _pc_ok pids_limit "$pids"
   else
-    _pc_warn pids_limit "podman pids_limit < 16384; fix: set 'pids_limit = 16384' under [containers] in /etc/containers/containers.conf (or ./kkp-local.sh prereqs install)"
+    _pc_warn pids_limit "podman pids_limit < 16384; fix: set 'pids_limit = 16384' under [containers] in /etc/containers/containers.conf (or $(kkp_cmd prereqs install))"
   fi
 }
 

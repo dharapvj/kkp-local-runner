@@ -26,28 +26,75 @@ prune_dangling_symlinks() {
 
 # fetch_kkp <version> <cache_dir>: prints <cache_dir>/<version>, containing
 # kubermatic-installer and charts/. A cached result is reused untouched.
-# fetch_kkp <version> <cache_dir> [ce|ee] [authfile]: EE is private; the pull secret file (Docker
-# config JSON) is handed to podman as --authfile and the result is cached as <version>-ee.
+# _ee_chart_rewrite <charts_dir>: the one change the release script makes to the charts of an EE release
+# ("switch Docker repository used by the operator to the EE repository", hack/ci/github-release.sh): the
+# operator chart's image repository becomes kubermatic-ee. Only needed for charts taken from the image
+# (commit builds); the official EE release tarball already carries it. The operator decides the image of
+# every other component, so with the CE operator image the whole stack would be CE.
+_ee_chart_rewrite() {
+  local values="$1/kubermatic-operator/values.yaml"
+  [ -f "$values" ] || { echo "Error: ${values} not found." >&2; return 1; }
+  sed -i '/^kubermaticOperator:/,/^[^ #]/ s|repository: "quay.io/kubermatic/kubermatic"|repository: "quay.io/kubermatic/kubermatic-ee"|' "$values"
+  grep -q 'repository: "quay.io/kubermatic/kubermatic-ee"' "$values" || { echo "Error: could not switch the operator chart to the EE image." >&2; return 1; }
+}
+
+# _fetch_ee_tarball <version> <tmpdir>: the official EE release tarball from GitHub (installer + charts exactly
+# as released; no credentials needed). Retried on network errors; refused unless its operator chart names
+# the EE image.
+_fetch_ee_tarball() {
+  local version="$1" tmp="$2" arch url tgz="${2}.tgz"
+  arch="$(detect_arch)" || return 1
+  url="https://github.com/kubermatic/kubermatic/releases/download/${version}/kubermatic-ee-${version}-linux-${arch}.tar.gz"
+  echodate "Downloading the EE release ${version}." >&2
+  if ! retry_transient "download of the EE release" curl -fsSL --connect-timeout 20 --max-time 900 -o "$tgz" "$url" >&2; then
+    rm -f "$tgz"
+    echo "Error: could not download ${url}." >&2
+    return 1
+  fi
+  if ! tar -xzf "$tgz" -C "$tmp" --no-same-owner kubermatic-installer charts >/dev/null 2>&1; then
+    rm -f "$tgz"
+    echo "Error: ${url} does not contain kubermatic-installer and charts." >&2
+    return 1
+  fi
+  rm -f "$tgz"
+  chmod +x "${tmp}/kubermatic-installer"
+  if ! grep -q 'kubermatic-ee' "${tmp}/charts/kubermatic-operator/values.yaml" 2>/dev/null; then
+    echo "Error: ${url} is not an EE release (its operator chart does not name the kubermatic-ee image)." >&2
+    return 1
+  fi
+}
+
+# fetch_kkp <version> <cache_dir> [ce|ee] [authfile]
+#   CE: the public image quay.io/kubermatic/kubermatic:<version>            -> <version>
+#   EE, release tag: the official EE release tarball from GitHub            -> <version>-ee-rel
+#   EE, commit sha: the private kubermatic-ee image (pull secret file as podman --authfile; no tarball
+#                   exists for commit builds) + the release's chart switch   -> <sha>-ee-img
+# (The EE cache names are new on purpose: older <version>-ee dirs were built from the image without the
+# chart switch and would give a CE operator.)
 fetch_kkp() {
-  local version="$1" cache="$2" edition="${3:-ce}" authfile="${4:-}" kind dest tmp container repo
+  local version="$1" cache="$2" edition="${3:-ce}" authfile="${4:-}" kind dest tmp container repo method=image
   local -a auth=()
   kind="$(classify_version "$version")" || return 1
-  case "$edition" in
-    ce) repo="$KKP_IMAGE_REPO"; dest="${cache}/${version}" ;;
-    ee)
-      repo="$KKP_EE_IMAGE_REPO"; dest="${cache}/${version}-ee"
-      if [ -z "$authfile" ] || [ ! -f "$authfile" ]; then
-        echo "Error: fetching the EE image needs the pull secret file (secrets/imagepullsecret.json)." >&2
-        return 1
-      fi
-      auth=(--authfile "$authfile")
-      ;;
-    *) echo "Error: unknown edition '${edition}' (ce or ee)." >&2; return 1 ;;
-  esac
   if [ "$kind" = sha ] && [ "${#version}" -ne 40 ]; then
     echo "Error: image tags use the full 40-char commit sha; got '${version}'." >&2
     return 1
   fi
+  case "$edition" in
+    ce) repo="$KKP_IMAGE_REPO"; dest="${cache}/${version}" ;;
+    ee)
+      if [ "$kind" = tag ]; then
+        dest="${cache}/${version}-ee-rel"; method=tarball
+      else
+        repo="$KKP_EE_IMAGE_REPO"; dest="${cache}/${version}-ee-img"
+        if [ -z "$authfile" ] || [ ! -f "$authfile" ]; then
+          echo "Error: fetching the EE image needs the pull secret file (secrets/imagepullsecret.json)." >&2
+          return 1
+        fi
+        auth=(--authfile "$authfile")
+      fi
+      ;;
+    *) echo "Error: unknown edition '${edition}' (ce or ee)." >&2; return 1 ;;
+  esac
 
   if [ -x "${dest}/kubermatic-installer" ] && [ -d "${dest}/charts" ]; then
     prune_dangling_symlinks "${dest}/charts"
@@ -55,12 +102,23 @@ fetch_kkp() {
     return 0
   fi
 
-  require_bins podman || return 1
   tmp="${dest}.tmp"
-  container="kkp-fetch-$$"
   rm -rf "$tmp"
   mkdir -p "$tmp"
 
+  if [ "$method" = tarball ]; then
+    if ! _fetch_ee_tarball "$version" "$tmp"; then
+      rm -rf "$tmp"
+      return 1
+    fi
+    prune_dangling_symlinks "${tmp}/charts"
+    mv "$tmp" "$dest"
+    echo "$dest"
+    return 0
+  fi
+
+  require_bins podman || { rm -rf "$tmp"; return 1; }
+  container="kkp-fetch-$$"
   echodate "Fetching ${repo}:${version}." >&2
   if podman create --name "$container" "${auth[@]}" "${repo}:${version}" >/dev/null 2>&1 \
     && podman cp "${container}:/usr/local/bin/kubermatic-installer" "${tmp}/kubermatic-installer" >/dev/null 2>&1 \
@@ -68,6 +126,10 @@ fetch_kkp() {
     podman rm "$container" >/dev/null 2>&1
     chmod +x "${tmp}/kubermatic-installer"
     prune_dangling_symlinks "${tmp}/charts"
+    if [ "$edition" = ee ] && ! _ee_chart_rewrite "${tmp}/charts"; then
+      rm -rf "$tmp"
+      return 1
+    fi
     mv "$tmp" "$dest"
     echo "$dest"
     return 0

@@ -122,18 +122,21 @@ EDITION=ee                                   # config.env
 cp secrets/imagepullsecret.json.example secrets/imagepullsecret.json   # then paste the real JSON, chmod 600
 ```
 `secrets/imagepullsecret.json` is the Docker-config JSON Kubermatic provides (`{"auths":{"quay.io/kubermatic":...}}`).
-`up` checks it first (valid JSON, a quay.io entry, no group/other access) and then: fetches the private
-`kubermatic-ee` image with it (`podman --authfile`, cached as `.cache/<version>-ee`), injects it as
+`up` checks it first (valid JSON, a quay.io entry, no group/other access) and then: injects it as
 `spec.imagePullSecret`, and gives the quay mirror the robot account from it, so the private images pull
 through the cache. The mirror then holds credentials (in its container environment, root-readable) and
 caches EE images on disk, which is why this suits internal machines. Changing the credentials recreates
 the mirror (the cache volume is kept); running CE again drops them. Anything else secret or EE-specific
 goes in `secrets/kubermatic-overlay.yaml`, merged over the KubermaticConfiguration last
 (`kubectl patch --local --type merge`, offline). `remote` copies both files like `secrets.env`.
-The EE operator image is set explicitly (`kubermaticOperator.image.repository: ...kubermatic-ee`): the
-operator decides the image of every other component (master/seed controller manager, webhook, dashboard
-`dashboard-ee`, ...) and the chart's default operator image is the CE one. After the install `up` checks
-that the operator really runs the wanted edition and fails loudly otherwise.
+For a release tag the installer and charts come from the **official EE release tarball** on GitHub
+(`kubermatic-ee-<version>-linux-<arch>.tar.gz`, public, cached as `.cache/<version>-ee-rel`): its operator
+chart already names the `kubermatic-ee` image, so nothing besides `spec.imagePullSecret` is needed and the
+operator (which decides the image of every other component) comes up as EE. For a commit sha there is no
+tarball: the private `kubermatic-ee` image is used (`.cache/<sha>-ee-img`) and the same one-line chart switch
+the release script applies is done on its charts. After the install `up` checks that the operator really runs
+the wanted edition and fails loudly otherwise. (Older `.cache/<version>-ee` directories came from the image
+without that switch and are no longer used; delete them.)
 An existing cluster cannot change edition: `./kkp-local.sh down`, then `up`, or move it in place with
 `ALLOW_EDITION_CHANGE=true` (the installer's own `--allow-edition-change`; use once, then unset).
 

@@ -15,10 +15,10 @@ w 'level=error msg="Operation failed: failed to deploy Node Exporter: failed to 
 assert_ok "chart download timeout is transient" is_transient_error "$tmp/log"
 for msg in 'dial tcp 140.82.1.1:443: i/o timeout' 'read tcp: connection reset by peer' 'net/http: TLS handshake timeout' \
   'dial tcp: lookup github.com: no such host' 'unexpected EOF' 'Error: looks like "https://x" is not a valid chart repository or cannot be reached: Get "https://x/index.yaml": dial tcp: lookup x on 1.1.1.1:53: server misbehaving' \
-  'toomanyrequests: You have reached your pull rate limit' 'received HTTP status 503 Service Unavailable' 'failed to pull image: connection refused'; do
+  'curl: (28) Operation timed out after 30001 milliseconds' 'curl: (22) The requested URL returned error: 503' 'curl: (6) Could not resolve host: github.com' 'curl: (35) OpenSSL SSL_connect: Connection reset by peer' 'curl: (52) Empty reply from server' 'toomanyrequests: You have reached your pull rate limit' 'received HTTP status 503 Service Unavailable' 'failed to pull image: connection refused'; do
   w "$msg"; assert_ok "transient: ${msg:0:50}" is_transient_error "$tmp/log"
 done
-for msg in 'Error: values don'"'"'t meet the specifications of the schema' 'Error: rendered manifests contain a resource that already exists' \
+for msg in 'curl: (22) The requested URL returned error: 404' 'Error: values don'"'"'t meet the specifications of the schema' 'Error: rendered manifests contain a resource that already exists' \
   'Error: INSTALLATION FAILED: cannot re-use a name that is still in use' 'level=error msg="⛔ Cannot proceed with the installation: no Seed found"' 'Error: YAML parse error on iap/templates/deployments.yaml'; do
   w "$msg"; assert_fail "not transient: ${msg:0:50}" is_transient_error "$tmp/log"
 done

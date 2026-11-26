@@ -50,7 +50,7 @@ hand_back_ownership() {
 # is_transient_error <logfile>: the output looks like network trouble (worth retrying),
 # not like a real chart/config error (which would fail the same way every time).
 is_transient_error() {
-  grep -qiE 'context deadline exceeded|Client\.Timeout|i/o timeout|connection reset|connection refused|TLS handshake timeout|no such host|server misbehaving|unexpected EOF|temporary failure|toomanyrequests|HTTP status 5[0-9][0-9]|Service Unavailable|cannot be reached' "$1"
+  grep -qiE 'context deadline exceeded|Client\.Timeout|i/o timeout|connection reset|connection refused|TLS handshake timeout|no such host|server misbehaving|unexpected EOF|temporary failure|toomanyrequests|HTTP status 5[0-9][0-9]|Service Unavailable|cannot be reached|Operation timed out|Connection timed out|returned error: 5[0-9][0-9]|Could not resolve host|SSL_connect|Empty reply from server' "$1"
 }
 
 # retry_transient <label> <command...>: runs the command (output streams through), retrying

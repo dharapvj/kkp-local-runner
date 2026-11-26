@@ -10,7 +10,14 @@
 if [ -z "${KKP_COLORIZED:-}" ] && [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] \
   && { [ -t 1 ] || [ "${KKP_COLOR:-}" = always ]; }; then
   export KKP_COLORIZED=1
-  "${BASH_SOURCE[0]}" "$@" 2>&1 | bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/colorize.sh"
+  # sudo asks for the password without a trailing newline; the line filter below would hold that prompt back
+  # until after the password is typed. So authenticate here, straight on the terminal; the re-exec then
+  # finds the credentials cached.
+  if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "${1:-}" != remote ] \
+    && ! { [ "${1:-}" = prereqs ] && [ "${2:-}" = check ]; } && [ $# -gt 0 ]; then
+    sudo -v || exit 1
+  fi
+  bash "${BASH_SOURCE[0]}" "$@" 2>&1 | bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/colorize.sh"
   exit "${PIPESTATUS[0]}"
 fi
 
@@ -110,7 +117,10 @@ if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "$1" != remote ] && 
   echo "Re-executing as root (rootful podman needed)."
   # sudo's secure_path would drop user-local tool dirs, so pass PATH explicitly;
   # HOME=/root keeps helm/kind state out of the invoking user's home.
-  exec sudo -E env PATH="$PATH" HOME=/root "${ROOT}/kkp-local.sh" "$@"
+  # KKP_REMOTE_HOST is passed through `env` like PATH, so it does not depend on what sudo lets through
+  extra_env=()
+  [ -z "${KKP_REMOTE_HOST:-}" ] || extra_env+=("KKP_REMOTE_HOST=${KKP_REMOTE_HOST}")
+  exec sudo -E env PATH="$PATH" HOME=/root ${extra_env[@]+"${extra_env[@]}"} "${ROOT}/kkp-local.sh" "$@"
 fi
 # Every kubectl call below passes --kubeconfig explicitly.
 unset KUBECONFIG

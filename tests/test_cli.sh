@@ -119,6 +119,13 @@ assert_eq "no" "$([ -f "$stubs/sudo.called" ] && echo yes || echo no)" "prereqs 
 (unset KKP_SKIP_SUDO; PATH="$stubs:$PATH" bash "$cli" prereqs install --yes >/dev/null 2>&1)
 assert_eq "yes" "$([ -f "$stubs/sudo.called" ] && echo yes || echo no)" "prereqs install does use sudo"
 rm -f "$stubs/sudo.called" "$stubs/sudo"
+# the remote host must reach the root re-exec even if sudo filters the environment: passed through `env` like PATH
+printf '#!/bin/sh\necho "$@" > "%s/sudo.args"\nexit 0\n' "$stubs" >"$stubs/sudo"; chmod +x "$stubs/sudo"
+(unset KKP_SKIP_SUDO; KKP_REMOTE_HOST=user@1.2.3.4 PATH="$stubs:$PATH" bash "$cli" up >/dev/null 2>&1)
+assert_contains "$(cat "$stubs/sudo.args")" "KKP_REMOTE_HOST=user@1.2.3.4" "the sudo re-exec carries KKP_REMOTE_HOST explicitly"
+(unset KKP_SKIP_SUDO KKP_REMOTE_HOST; PATH="$stubs:$PATH" bash "$cli" up >/dev/null 2>&1)
+assert_eq "0" "$(grep -c KKP_REMOTE_HOST "$stubs/sudo.args")" "and nothing when the run is local"
+rm -f "$stubs/sudo.args" "$stubs/sudo"
 
 # remote subcommand: validated, and it never needs local sudo
 for args in "remote" "remote kkp-box" "remote bad;host status"; do
@@ -183,6 +190,14 @@ if [ "$(id -u)" -ne 0 ]; then
   assert_contains "$args" "HOME=/root" "sudo re-exec uses root HOME"
   assert_contains "$args" "${root}/kkp-local.sh" "sudo re-exec uses absolute script path"
 fi
+
+# the colour wrapper asks for the sudo password on the terminal first (the line filter would hide the prompt)
+printf '#!/bin/sh\necho "$@" >> "%s/sudo.log"\nexit 0\n' "$stubs" >"$stubs/sudo"; chmod +x "$stubs/sudo"; rm -f "$stubs/sudo.log"
+env -u KKP_SKIP_SUDO KKP_COLOR=always PATH="$stubs:$PATH" bash "$root/kkp-local.sh" status >/dev/null 2>&1 || true
+assert_eq "-v" "$(head -n1 "$stubs/sudo.log" 2>/dev/null)" "colour wrapper authenticates sudo first (sudo -v)"
+rm -f "$stubs/sudo.log"
+env -u KKP_SKIP_SUDO KKP_COLOR=always PATH="$stubs:$PATH" bash "$root/kkp-local.sh" remote user@1.2.3.4 status >/dev/null 2>&1 || true
+assert_eq "no" "$([ -f "$stubs/sudo.log" ] && echo yes || echo no)" "no sudo for remote"
 
 rm -rf "$stubs"
 finish

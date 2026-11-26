@@ -33,6 +33,12 @@ gets a firewall check for 80/443.
 ./kkp-local.sh remote <host> fetch               # copy *-admin.kubeconfig to ./remote/<host>/
 ./kkp-local.sh remote <host> kubectl get pods -A # kubectl on the host (its seed kubeconfig is local to it)
 ```
+Long remote runs (`up`, `prereqs install`, `usercluster create|join`) are logged to
+`~/kkp-local-runner/logs/<timestamp>-<command>.log` on the host (output as shown, plus an `[exit N]`
+footer; `logs/latest.log` points at the newest), so the output survives the tmux session. Read the
+newest with `./kkp-local.sh remote <host> log [N]` (default 100 lines); `fetch` also copies all logs to
+`./remote/<host>/logs/`. Any command can be wrapped the same way: `bash scripts/run-logged.sh logs <cmd>`.
+
 Settings: `REMOTE_DIR` (default `~/kkp-local-runner`; must be `~/<name>` or an absolute path
 with two components, and the sync refuses a non-empty directory that is not a runner checkout),
 `REMOTE_SSH_OPTS` (use `-oPort=N`-style options, `-p`/`-P` are refused), `REMOTE_TMUX_SESSION`.
@@ -124,7 +130,12 @@ caches EE images on disk, which is why this suits internal machines. Changing th
 the mirror (the cache volume is kept); running CE again drops them. Anything else secret or EE-specific
 goes in `secrets/kubermatic-overlay.yaml`, merged over the KubermaticConfiguration last
 (`kubectl patch --local --type merge`, offline). `remote` copies both files like `secrets.env`.
-An existing cluster cannot change edition: `./kkp-local.sh down`, then `up`.
+The EE operator image is set explicitly (`kubermaticOperator.image.repository: ...kubermatic-ee`): the
+operator decides the image of every other component (master/seed controller manager, webhook, dashboard
+`dashboard-ee`, ...) and the chart's default operator image is the CE one. After the install `up` checks
+that the operator really runs the wanted edition and fails loudly otherwise.
+An existing cluster cannot change edition: `./kkp-local.sh down`, then `up`, or move it in place with
+`ALLOW_EDITION_CHANGE=true` (the installer's own `--allow-edition-change`; use once, then unset).
 
 ## When 80/443 are taken: a reverse proxy in front
 If another service owns 80/443 on the machine (e.g. Nginx Proxy Manager), run KKP on other host

@@ -99,7 +99,7 @@ reset
 remote_run kkp-box status >/dev/null 2>&1; rc=$?
 assert_eq "0" "$rc" "status over remote succeeds"
 c="$(calls)"
-for ex in .git .cache .rendered '*kubeconfig*' secrets/ config.env custom/ remote/; do
+for ex in .git .cache .rendered '*kubeconfig*' secrets/ config.env custom/ remote/ logs/; do
   assert_contains "$c" "--exclude=${ex}" "rsync excludes ${ex}"
 done
 assert_contains "$c" "scp|" "scp is used"
@@ -121,6 +121,13 @@ assert_contains "$(calls | grep 'rm -f')" "imagepullsecret.json" "including the 
 echo '{"auths":{"quay.io/kubermatic":{"auth":"TOPSECRETVALUE"}}}' >"$ROOT/secrets/imagepullsecret.json"; chmod 600 "$ROOT/secrets/imagepullsecret.json"
 echo "spec: {x: TOPSECRETVALUE}" >"$ROOT/secrets/kubermatic-overlay.yaml"; chmod 600 "$ROOT/secrets/kubermatic-overlay.yaml"
 
+# the tar fallback must not carry (or clobber) the host's logs either
+printf '#!/bin/sh\necho "$@" > "%s/tar.args"\n' "$tmp" >"$stubs/tar"; chmod +x "$stubs/tar"
+reset; HOST_RSYNC_RC=1 remote_run kkp-box status >/dev/null 2>&1
+assert_contains "$(cat "$tmp/tar.args")" "--exclude=logs" "tar fallback excludes the host's logs"
+assert_contains "$(cat "$tmp/tar.args")" "--exclude=secrets" "and still the secrets"
+rm -f "$stubs/tar"
+
 # --- long vs short commands
 reset; remote_run kkp-box up >/dev/null 2>&1
 c="$(calls)"
@@ -128,6 +135,7 @@ assert_contains "$c" "tmux -u new-session -s kkp" "up runs inside tmux in UTF-8 
 assert_contains "$c" "LANG=C.UTF-8" "a UTF-8 locale is forced (servers often have none, which turns emoji into underscores)"
 assert_contains "$c" "LC_ALL=C.UTF-8" "LC_ALL too"
 assert_contains "$c" "./kkp-local.sh up" "up command passed through"
+assert_contains "$c" "scripts/run-logged.sh logs ./kkp-local.sh up" "long runs are logged to ~/kkp-local-runner/logs (survives the tmux session)"
 assert_contains "$c" "|-t|" "ssh -t for the sudo prompt"
 reset; remote_run kkp-box status >/dev/null 2>&1
 assert_eq "0" "$(calls | grep -c tmux)" "status does not use tmux"
@@ -175,6 +183,30 @@ assert_contains "$(calls)" "chmod -R go-rwx" "custom/ and secrets made private o
 rm -f "$ROOT/config.env"; reset; remote_run kkp-box status >/dev/null 2>&1
 assert_contains "$(calls)" "rm -f" "a config.env deleted locally is removed on the host too"
 echo "VERSION=v2.31.4" >"$ROOT/config.env"
+
+# the foreground fallback (no tmux) is logged too; short commands are not
+reset; HOST_TMUX_RC=1 remote_run kkp-box prereqs install >/dev/null 2>&1
+assert_contains "$(calls)" "scripts/run-logged.sh logs ./kkp-local.sh prereqs install" "no-tmux fallback logs as well"
+reset; remote_run kkp-box status >/dev/null 2>&1
+assert_eq "0" "$(calls | grep -c run-logged)" "short commands (status) are not logged"
+
+# remote log [N]: read the newest log without attaching
+reset; remote_run kkp-box log >/dev/null 2>&1; rc=$?
+assert_eq "0" "$rc" "log works"
+assert_contains "$(calls)" "tail -n 100" "default: the last 100 lines"
+assert_contains "$(calls)" "logs/*.log" "of the newest log"
+assert_eq "0" "$(calls | grep -c '^rsync')" "reading a log does not sync"
+reset; remote_run kkp-box log 300 >/dev/null 2>&1
+assert_contains "$(calls)" "tail -n 300" "N lines on request"
+reset; remote_run kkp-box log 'abc' >/dev/null 2>&1; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "a non-numeric N is refused"
+reset; remote_run kkp-box log '5;rm' >/dev/null 2>&1
+assert_eq "" "$(calls)" "and nothing runs"
+
+# fetch also brings the logs back
+reset; remote_run kkp-box fetch >/dev/null 2>&1
+assert_contains "$(calls)" "logs/*.log" "fetch copies the logs"
+assert_eq "700" "$(stat -c %a "$ROOT/remote/kkp-box/logs")" "into a private local dir"
 
 # --- attach, kubectl, fetch
 reset; remote_run kkp-box attach >/dev/null 2>&1

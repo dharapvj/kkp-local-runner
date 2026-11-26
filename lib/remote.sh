@@ -84,7 +84,7 @@ remote_connect() {
 remote_sync() {
   local host="$1" dir="$REMOTE_DIR" rc=0
   local -a excludes=(--exclude=.git --exclude=.cache --exclude=.rendered '--exclude=*kubeconfig*'
-    --exclude=secrets/ --exclude=config.env --exclude=custom/ --exclude=remote/ --exclude=.superpowers)
+    --exclude=secrets/ --exclude=config.env --exclude=custom/ --exclude=remote/ --exclude=logs/ --exclude=.superpowers)
   echodate "Syncing the repo to ${host}:${dir}."
 
   # rsync --delete / tar must never run into a directory that is not a runner checkout
@@ -99,7 +99,7 @@ remote_sync() {
   else
     echodate "WARNING: no rsync on ${host}; copying with tar (files deleted locally are not removed there). prereqs install adds rsync."
     tar -C "$ROOT" --exclude=.git --exclude=.cache --exclude=.rendered '--exclude=*kubeconfig*' \
-      --exclude=secrets --exclude=config.env --exclude=custom --exclude=remote --exclude=.superpowers -cf - . \
+      --exclude=secrets --exclude=config.env --exclude=custom --exclude=remote --exclude=logs --exclude=.superpowers -cf - . \
       | ssh "${REMOTE_OPTS[@]}" "$host" "mkdir -p ${dir} && tar -C ${dir} -xf -" || return 1
   fi
 
@@ -132,6 +132,9 @@ remote_fetch() {
   mkdir -p "$out" && chmod 700 "$out" || return 1
   scp "${REMOTE_OPTS[@]}" "${host}:${dir}/*-admin.kubeconfig" "${out}/" || echodate "No admin kubeconfigs found on ${host} (no user cluster joined yet?)."
   chmod 600 "$out"/*-admin.kubeconfig 2>/dev/null || true
+  mkdir -p "${out}/logs" && chmod 700 "${out}/logs" || return 1
+  scp "${REMOTE_OPTS[@]}" "${host}:${dir}/logs/*.log" "${out}/logs/" 2>/dev/null || echodate "No run logs on ${host} yet."
+  chmod 600 "${out}/logs"/*.log 2>/dev/null || true
   echodate "Fetched into ${out}/ (use: kubectl --kubeconfig ${out}/<name>-admin.kubeconfig ...)."
 }
 
@@ -160,6 +163,13 @@ remote_run() {
       remote_fetch "$host"
       return
       ;;
+    log)
+      # the newest run log on the host (long runs are logged by scripts/run-logged.sh)
+      local n="${2:-100}"
+      [[ "$n" =~ ^[0-9]+$ ]] || { echo "Error: 'log' takes a number of lines, got '${n}'." >&2; return 1; }
+      ssh -t "${REMOTE_OPTS[@]}" "$host" "cd ${dir} && f=\$(ls -t logs/*.log 2>/dev/null | head -n1); if [ -n \"\$f\" ]; then echo \"== \$f\"; tail -n ${n} \"\$f\"; else echo 'no logs yet'; fi"
+      return
+      ;;
     kubectl)
       shift
       ssh -t "${REMOTE_OPTS[@]}" "$host" "cd ${dir} && kubectl --kubeconfig ./kkp-local-kubeconfig $*"
@@ -175,12 +185,16 @@ remote_run() {
     fi
     remote_sync "$host" || return 1
     # tmux keeps the run alive if the SSH connection drops; the sudo prompt appears in the session
-    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux -u new-session -s ${session} 'export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
+    ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux -u new-session -s ${session} 'export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
   else
     if remote_is_long "$@"; then
       echodate "WARNING: no tmux on ${host}; running in the foreground (a dropped connection will stop the run)."
     fi
     remote_sync "$host" || return 1
-    ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && ./kkp-local.sh $*"
+    if remote_is_long "$@"; then
+      ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*"
+    else
+      ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8; cd ${dir} && ./kkp-local.sh $*"
+    fi
   fi
 }

@@ -125,7 +125,9 @@ fi
 # its output piped through scripts/colorize.sh. Prompts are written to /dev/tty so the line filter cannot
 # hold them back (lib/prereqs_install.sh). This sits AFTER the sudo re-exec on purpose: sudo's password prompt
 # (no trailing newline) is written by the unfiltered outer process, so the line filter can never hold it back. KKP_COLOR=never / NO_COLOR turn it off, KKP_COLOR=always forces it.
-if [ -z "${KKP_COLORIZED:-}" ] && [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] \
+# `remote` is never piped: its output is the remote machine's, already coloured there over the ssh terminal, and
+# the remote sudo prompt travels through it.
+if [ -z "${KKP_COLORIZED:-}" ] && [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] && [ "${1:-}" != remote ] \
   && { [ -t 1 ] || [ "${KKP_COLOR:-}" = always ]; }; then
   export KKP_COLORIZED=1
   bash "${BASH_SOURCE[0]}" "$@" 2>&1 | bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/colorize.sh"

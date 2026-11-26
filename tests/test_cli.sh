@@ -199,6 +199,14 @@ assert_contains "$(head -n1 "$stubs/sudo.log" 2>/dev/null)" "${root}/kkp-local.s
 assert_eq "0" "$(grep -c -e '^-v' "$stubs/sudo.log")" "no separate sudo -v needed"
 assert_eq "0" "$(grep -c KKP_COLORIZED "$stubs/sudo.log")" "the colour marker is not passed through sudo"
 
+# `remote` output is not piped through the local colour filter (the remote sudo prompt would be held back)
+printf '#!/bin/sh\necho x >> "%s/awk.called"\ncat >/dev/null\n' "$stubs" >"$stubs/awk"; chmod +x "$stubs/awk"; rm -f "$stubs/awk.called"
+KKP_COLOR=always PATH="$stubs:$PATH" bash "$root/kkp-local.sh" remote 'bad host' up >/dev/null 2>&1 || true
+assert_eq "no" "$([ -f "$stubs/awk.called" ] && echo yes || echo no)" "remote: no local colour filter"
+KKP_SKIP_SUDO=1 KKP_COLOR=always PATH="$stubs:$PATH" bash "$root/kkp-local.sh" status >/dev/null 2>&1 || true
+assert_eq "yes" "$([ -f "$stubs/awk.called" ] && echo yes || echo no)" "other commands: colour filter still used"
+rm -f "$stubs/awk"
+
 # --sudo-preauth only authenticates when the command would re-exec as root, and never runs the command
 rm -f "$stubs/sudo.log"
 env -u KKP_SKIP_SUDO PATH="$stubs:$PATH" bash "$root/kkp-local.sh" --sudo-preauth up >/dev/null 2>&1; rc=$?

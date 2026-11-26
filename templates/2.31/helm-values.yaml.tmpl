@@ -5,6 +5,14 @@ httpRoute:
   domain: __KKP_DOMAIN__
   timeout: 3600s
 
+{{#IF EDITION_EE}}
+# EE: the OPERATOR decides the image of every other component (its defaults are compiled in), but the
+# chart's own default operator image is the CE one, so it has to be set here.
+kubermaticOperator:
+  image:
+    repository: quay.io/kubermatic/kubermatic-ee
+{{/IF}}
+
 # Pin the Envoy Gateway proxy Service to the NodePorts that kind maps to host
 # 80/443 (lib/kind.sh). StrategicMerge merges Service ports by `port`.
 envoyProxy:

@@ -57,6 +57,12 @@ deploy_seed_mla "$inst" /charts /kc "$tmp/r" >/dev/null 2>&1
 assert_contains "$(cat "$inst.args")" "--skip-dependencies" "seed-mla uses the cached dependencies"
 deploy_usercluster_mla "$inst" /charts /kc "$tmp/r" >/dev/null 2>&1
 assert_contains "$(cat "$inst.args")" "--skip-dependencies" "usercluster-mla uses the cached dependencies"
+ALLOW_EDITION_CHANGE=true deploy_master "$inst" /charts /kc "$tmp/r" >/dev/null 2>&1
+assert_contains "$(cat "$inst.args")" "--allow-edition-change" "deploy_master passes --allow-edition-change when allowed"
+ALLOW_EDITION_CHANGE=true deploy_usercluster_mla "$inst" /charts /kc "$tmp/r" >/dev/null 2>&1
+assert_contains "$(cat "$inst.args")" "--allow-edition-change" "usercluster-mla too"
+deploy_master "$inst" /charts /kc "$tmp/r" >/dev/null 2>&1
+assert_eq "0" "$(grep -c -- '--allow-edition-change' "$inst.args")" "and not by default"
 INSTALLER_BUILD_DEPS=true deploy_seed_mla "$inst" /charts /kc "$tmp/r" >/dev/null 2>&1
 assert_eq "0" "$(grep -c -- '--skip-dependencies' "$inst.args")" "INSTALLER_BUILD_DEPS=true restores the installer's own download"
 

@@ -15,6 +15,8 @@ _deploy_mla_stack() {
   fi
   # the archives are already in the chart dirs (lib/deps.sh); do not download them again
   [ "${INSTALLER_BUILD_DEPS:-false}" = true ] || extra+=(--skip-dependencies)
+  # moving an existing cluster between editions is only done on request (the installer refuses otherwise)
+  [ "${ALLOW_EDITION_CHANGE:-false}" != true ] || extra+=(--allow-edition-change)
   echodate "Running kubermatic-installer deploy ${stack} (this takes several minutes)."
   KUBECONFIG="$kubeconfig" retry_transient "deploy ${stack}" "$installer" deploy "$stack" \
     --charts-directory "$charts" \

@@ -87,6 +87,16 @@ else
   echo "  ok: EE without the secret fails to render (never a config without it)"
 fi
 
+# --- EE: the OPERATOR image must be the EE one; it decides the image of every other component
+assert_eq "0" "$(grep -c 'kubermatic-ee' "$tmp/ce/helm-values.yaml")" "CE: operator image left at the chart default"
+assert_contains "$(cat "$tmp/ee/helm-values.yaml")" "repository: quay.io/kubermatic/kubermatic-ee" "EE: operator image repository is kubermatic-ee"
+if [ -d "$root/.cache/v2.31.4/charts/kubermatic-operator" ] && command -v helm >/dev/null; then
+  img="$(helm template op "$root/.cache/v2.31.4/charts/kubermatic-operator" -f "$tmp/ee/helm-values.yaml" 2>/dev/null | grep -m1 'image:' | tr -d " '\"")"
+  assert_contains "$img" "quay.io/kubermatic/kubermatic-ee:" "the operator chart renders the EE image from our values"
+  img="$(helm template op "$root/.cache/v2.31.4/charts/kubermatic-operator" -f "$tmp/ce/helm-values.yaml" 2>/dev/null | grep -m1 'image:' | tr -d " '\"")"
+  assert_eq "0" "$(grep -c 'kubermatic-ee' <<<"$img")" "and the CE image for CE"
+fi
+
 # --- settings.yaml: a freshly created KubermaticSetting needs every required field
 for f in displayAPIDocs displayDemoInfo displayTermsOfService enableDashboard enableExternalClusterImport enableOIDCKubeconfig \
   mlaAlertmanagerPrefix mlaGrafanaPrefix restrictProjectCreation restrictProjectDeletion restrictProjectModification userProjectsLimit; do

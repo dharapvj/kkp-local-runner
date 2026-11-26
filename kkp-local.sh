@@ -67,7 +67,7 @@ esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS HOST_HTTP_PORT HOST_HTTPS_PORT EDITION; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS HOST_HTTP_PORT HOST_HTTPS_PORT EDITION ALLOW_EDITION_CHANGE; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a
@@ -183,6 +183,9 @@ cmd_up() {
     echodate "Error: CA issuer setup failed (see messages above); the Gateway certificate cannot be issued."
     return 1
   fi
+
+  # the operator decides every component's image: it must be the wanted edition's
+  verify_edition_running "$KUBECONFIG_FILE" "$EDITION"
 
   patch_coredns_for_domain "$KUBECONFIG_FILE" "$KKP_DOMAIN"
   apply_seed "${kkp_dir}/kubermatic-installer" "$KUBECONFIG_FILE" "$RENDERED_DIR"

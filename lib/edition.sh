@@ -110,10 +110,15 @@ kubermatic_overlay_apply() {
 
 # cluster_edition <kubeconfig>: ee | ce | "" (the operator is really absent: a fresh cluster).
 # Fails if the cluster cannot be read at all: an unreadable API is NOT a fresh cluster.
+# _operator_image <kubeconfig>: the kubermatic-operator image ("" if it really is absent); fails if unreadable
+_operator_image() {
+  kubectl --kubeconfig "$1" get deploy -n kubermatic kubermatic-operator --ignore-not-found \
+    -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null
+}
+
 cluster_edition() {
   local image
-  image="$(kubectl --kubeconfig "$1" get deploy -n kubermatic kubermatic-operator --ignore-not-found \
-    -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)" || return 1
+  image="$(_operator_image "$1")" || return 1
   case "$image" in
     *kubermatic-ee*) echo ee ;;
     "") ;;
@@ -124,6 +129,9 @@ cluster_edition() {
 # edition_guard <kubeconfig> <wanted>: an existing cluster must already run the wanted edition
 edition_guard() {
   local have
+  if [ "${ALLOW_EDITION_CHANGE:-false}" = true ]; then
+    return 0
+  fi
   if ! have="$(cluster_edition "$1")"; then
     echo "Error: could not read the cluster's edition (is its API up?); not continuing, so a different edition is never applied by accident." >&2
     return 1
@@ -137,7 +145,7 @@ edition_guard() {
 # edition_guard_existing <kind_cluster_name> <wanted> <recreate>: the same check for a REUSED
 # cluster (RECREATE_CLUSTER=false), run before anything is changed (the mirrors, the fetch).
 edition_guard_existing() {
-  local name="$1" wanted="$2" recreate="$3" kc rc
+  local name="$1" wanted="$2" recreate="$3" kc rc have
   [ "$recreate" = false ] || return 0
   kind get clusters 2>/dev/null | grep -qx "$name" || return 0
   kc="$(mktemp)"
@@ -146,8 +154,35 @@ edition_guard_existing() {
     echo "Error: could not read the kubeconfig of the existing kind cluster '${name}'." >&2
     return 1
   fi
+  if [ "${ALLOW_EDITION_CHANGE:-false}" = true ]; then
+    have="$(cluster_edition "$kc" 2>/dev/null || true)"
+    if [ -n "$have" ] && [ "$have" != "$wanted" ]; then
+      echodate "ALLOW_EDITION_CHANGE=true: moving the existing ${have} cluster to the ${wanted} edition in place (the installer's --allow-edition-change)."
+    fi
+    rm -f "$kc"
+    return 0
+  fi
   edition_guard "$kc" "$wanted"
   rc=$?
   rm -f "$kc"
   return "$rc"
+}
+
+# verify_edition_running <kubeconfig> <wanted>: after the install the operator must really run the
+# wanted edition's image. (The operator's compiled-in defaults decide the image of every other
+# component, so a CE operator silently means a CE stack.) Fails loudly otherwise.
+verify_edition_running() {
+  local image want="quay.io/kubermatic/kubermatic"
+  [ "$2" != ee ] || want="quay.io/kubermatic/kubermatic-ee"
+  if ! image="$(_operator_image "$1")"; then
+    echo "Error: could not read the kubermatic-operator image to verify the edition." >&2
+    return 1
+  fi
+  case "$2:$image" in
+    ee:*kubermatic-ee*) return 0 ;;
+    ce:*kubermatic-ee*) ;;
+    ce:*kubermatic*) return 0 ;;
+  esac
+  echo "Error: EDITION=${2} but the kubermatic-operator runs '${image:-nothing}' (expected ${want}); every other component's image would follow the operator's." >&2
+  return 1
 }

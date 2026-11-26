@@ -148,6 +148,27 @@ guard_line="$(grep -n 'edition_guard_existing' "$(dirname "$0")/../kkp-local.sh"
 mirror_line="$(grep -n 'ensure_registry_mirrors' "$(dirname "$0")/../kkp-local.sh" | head -1 | cut -d: -f1)"
 assert_eq "1" "$([ -n "$guard_line" ] && [ "$guard_line" -lt "$mirror_line" ] && echo 1 || echo 0)" "kkp-local.sh runs the guard before ensure_registry_mirrors"
 
+# --- ALLOW_EDITION_CHANGE: the installer's own --allow-edition-change path; the guards step aside (loudly)
+kind() { case "$*" in "get clusters") echo kkp-local ;; "get kubeconfig --name kkp-local") echo kc ;; esac; }
+kubectl() { case "$*" in *"get deploy"*kubermatic-operator*) printf '%s' "quay.io/kubermatic/kubermatic:v2.31.4" ;; esac; }
+out="$(ALLOW_EDITION_CHANGE=true edition_guard_existing kkp-local ee false 2>&1)"; rc=$?
+assert_eq "0" "$rc" "ALLOW_EDITION_CHANGE=true lets a CE cluster be moved to EE"
+assert_contains "$out" "edition" "and says what is happening"
+out="$(ALLOW_EDITION_CHANGE=true edition_guard /kc ee 2>&1)"; rc=$?
+assert_eq "0" "$rc" "the post-create guard steps aside too"
+assert_fail "without the switch the same case is refused" edition_guard_existing kkp-local ee false
+unset -f kind kubectl
+
+# --- verify_edition_running: after the install the operator MUST run the wanted edition
+kubectl() { case "$*" in *"get deploy"*kubermatic-operator*) printf '%s' "${OPERATOR_IMAGE:-}" ;; esac; }
+assert_ok "EE operator + EDITION=ee" env OPERATOR_IMAGE=quay.io/kubermatic/kubermatic-ee:v2.31.4 bash -c "source lib/common.sh; source lib/edition.sh; $(declare -f kubectl); verify_edition_running /kc ee"
+out="$(OPERATOR_IMAGE=quay.io/kubermatic/kubermatic:v2.31.4 verify_edition_running /kc ee 2>&1)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "a CE operator after an EE install fails loudly"
+assert_contains "$out" "kubermatic-ee" "naming the image that should be running"
+assert_contains "$out" "quay.io/kubermatic/kubermatic:v2.31.4" "and the one that is"
+assert_ok "CE + EDITION=ce" env OPERATOR_IMAGE=quay.io/kubermatic/kubermatic:v2.31.4 bash -c "source lib/common.sh; source lib/edition.sh; $(declare -f kubectl); verify_edition_running /kc ce"
+unset -f kubectl
+
 # --- I1 + I4: overlay edge cases
 EXAMPLE="$(dirname "$0")/../secrets/kubermatic-overlay.yaml.example"
 cp "$tmp/before.yaml" "$tmp/k0.yaml"

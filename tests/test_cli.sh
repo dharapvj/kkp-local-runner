@@ -191,13 +191,22 @@ if [ "$(id -u)" -ne 0 ]; then
   assert_contains "$args" "${root}/kkp-local.sh" "sudo re-exec uses absolute script path"
 fi
 
-# the colour wrapper asks for the sudo password on the terminal first (the line filter would hide the prompt)
+# the colour filter runs inside the root re-exec, never around sudo (it would hold back sudo's password prompt):
+# the first thing sudo sees is the re-exec itself, not a pipe
 printf '#!/bin/sh\necho "$@" >> "%s/sudo.log"\nexit 0\n' "$stubs" >"$stubs/sudo"; chmod +x "$stubs/sudo"; rm -f "$stubs/sudo.log"
 env -u KKP_SKIP_SUDO KKP_COLOR=always PATH="$stubs:$PATH" bash "$root/kkp-local.sh" status >/dev/null 2>&1 || true
-assert_eq "-v" "$(head -n1 "$stubs/sudo.log" 2>/dev/null)" "colour wrapper authenticates sudo first (sudo -v)"
+assert_contains "$(head -n1 "$stubs/sudo.log" 2>/dev/null)" "${root}/kkp-local.sh" "sudo is started directly by the unfiltered script"
+assert_eq "0" "$(grep -c -e '^-v' "$stubs/sudo.log")" "no separate sudo -v needed"
+assert_eq "0" "$(grep -c KKP_COLORIZED "$stubs/sudo.log")" "the colour marker is not passed through sudo"
+
+# --sudo-preauth only authenticates when the command would re-exec as root, and never runs the command
 rm -f "$stubs/sudo.log"
-env -u KKP_SKIP_SUDO KKP_COLOR=always PATH="$stubs:$PATH" bash "$root/kkp-local.sh" remote user@1.2.3.4 status >/dev/null 2>&1 || true
-assert_eq "no" "$([ -f "$stubs/sudo.log" ] && echo yes || echo no)" "no sudo for remote"
+env -u KKP_SKIP_SUDO PATH="$stubs:$PATH" bash "$root/kkp-local.sh" --sudo-preauth up >/dev/null 2>&1; rc=$?
+assert_eq "0 -v" "${rc} $(head -n1 "$stubs/sudo.log")" "--sudo-preauth up: sudo -v only"
+rm -f "$stubs/sudo.log"
+env -u KKP_SKIP_SUDO PATH="$stubs:$PATH" bash "$root/kkp-local.sh" --sudo-preauth remote h up >/dev/null 2>&1
+env -u KKP_SKIP_SUDO PATH="$stubs:$PATH" bash "$root/kkp-local.sh" --sudo-preauth prereqs check >/dev/null 2>&1
+assert_eq "no" "$([ -f "$stubs/sudo.log" ] && echo yes || echo no)" "--sudo-preauth: nothing for remote / prereqs check"
 
 rm -rf "$stubs"
 finish

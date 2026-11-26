@@ -4,21 +4,20 @@
 #   ./kkp-local.sh up|down|status
 #   ./kkp-local.sh usercluster create|join|delete|tunnels <name> ...
 
-# Colour the output (errors red, warnings yellow) when it goes to a terminal: run this script again with
-# its output piped through scripts/colorize.sh. Prompts are written to /dev/tty so the line filter cannot
-# hold them back (lib/prereqs_install.sh). KKP_COLOR=never / NO_COLOR turn it off, KKP_COLOR=always forces it.
-if [ -z "${KKP_COLORIZED:-}" ] && [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] \
-  && { [ -t 1 ] || [ "${KKP_COLOR:-}" = always ]; }; then
-  export KKP_COLORIZED=1
-  # sudo asks for the password without a trailing newline; the line filter below would hold that prompt back
-  # until after the password is typed. So authenticate here, straight on the terminal; the re-exec then
-  # finds the credentials cached.
-  if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "${1:-}" != remote ] \
-    && ! { [ "${1:-}" = prereqs ] && [ "${2:-}" = check ]; } && [ $# -gt 0 ]; then
-    sudo -v || exit 1
-  fi
-  bash "${BASH_SOURCE[0]}" "$@" 2>&1 | bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/colorize.sh"
-  exit "${PIPESTATUS[0]}"
+# needs_sudo <args>: will this invocation re-execute itself as root? (`prereqs check` only reads the system and
+# `remote` only talks to another host, so those run as the invoking user; KKP_SKIP_SUDO is for tests.)
+needs_sudo() {
+  [ $# -gt 0 ] && [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "$1" != remote ] \
+    && ! { [ "$1" = prereqs ] && [ "${2:-}" = check ]; }
+}
+
+# `--sudo-preauth <args>`: only ask for the sudo password (on the terminal, not through any output filter),
+# then exit. scripts/run-logged.sh calls this before it pipes the output through tee and the colour filter,
+# which would hold back sudo's newline-less prompt until after the password is typed.
+if [ "${1:-}" = --sudo-preauth ]; then
+  shift
+  if needs_sudo "$@"; then sudo -v || exit 1; fi
+  exit 0
 fi
 
 set -euo pipefail
@@ -122,6 +121,17 @@ if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "$1" != remote ] && 
   [ -z "${KKP_REMOTE_HOST:-}" ] || extra_env+=("KKP_REMOTE_HOST=${KKP_REMOTE_HOST}")
   exec sudo -E env PATH="$PATH" HOME=/root ${extra_env[@]+"${extra_env[@]}"} "${ROOT}/kkp-local.sh" "$@"
 fi
+# Colour the output (errors red, warnings yellow) when it goes to a terminal: run this script again with
+# its output piped through scripts/colorize.sh. Prompts are written to /dev/tty so the line filter cannot
+# hold them back (lib/prereqs_install.sh). This sits AFTER the sudo re-exec on purpose: sudo's password prompt
+# (no trailing newline) is written by the unfiltered outer process, so the line filter can never hold it back. KKP_COLOR=never / NO_COLOR turn it off, KKP_COLOR=always forces it.
+if [ -z "${KKP_COLORIZED:-}" ] && [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] \
+  && { [ -t 1 ] || [ "${KKP_COLOR:-}" = always ]; }; then
+  export KKP_COLORIZED=1
+  bash "${BASH_SOURCE[0]}" "$@" 2>&1 | bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/colorize.sh"
+  exit "${PIPESTATUS[0]}"
+fi
+
 # Every kubectl call below passes --kubeconfig explicitly.
 unset KUBECONFIG
 

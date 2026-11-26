@@ -66,5 +66,11 @@ if command -v zsh >/dev/null; then
   FAKE_EXIT=5 KKP_LOG_TS=20261126-101800 zsh -c "bash '$root/scripts/run-logged.sh' '$tmp/logs' '$tmp/fake.sh' z" >/dev/null 2>&1; rc=$?
   assert_eq "5" "$rc" "exit status survives when started from zsh"
 fi
+# kkp-local.sh is asked to authenticate sudo BEFORE the output is piped (the prompt would be held back there);
+# other programs are not
+mkdir -p "$tmp/kk"; printf '#!/bin/bash\necho "ARGS $*" >> "%s/kk/calls"\n' "$tmp" >"$tmp/kk/kkp-local.sh"; chmod +x "$tmp/kk/kkp-local.sh"
+bash "$root/scripts/run-logged.sh" "$tmp/logs2" "$tmp/kk/kkp-local.sh" up >/dev/null 2>&1
+assert_eq "ARGS --sudo-preauth up" "$(head -n1 "$tmp/kk/calls")" "kkp-local.sh: sudo pre-auth runs first"
+assert_eq "ARGS up" "$(sed -n 2p "$tmp/kk/calls")" "then the real command"
 rm -rf "$tmp"
 finish

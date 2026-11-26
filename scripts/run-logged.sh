@@ -35,6 +35,11 @@ if [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] && { [ -t 1 ] || 
 fi
 display() { if [ "$use_color" = 1 ]; then bash "${cdir}/colorize.sh"; else cat; fi; }
 
+# kkp-local.sh: have sudo's password prompt asked now, on the terminal; behind the pipes below it would not show
+if [ "$(basename "$prog")" = kkp-local.sh ]; then
+  "$prog" --sudo-preauth "$@" || exit 1
+fi
+
 echo "Logging to ${log}" | tee -a "$log" | display
 "$prog" "$@" 2>&1 | tee -a "$log" | display
 rc="${PIPESTATUS[0]}"

@@ -9,6 +9,68 @@ and an optional bringyourown user cluster (phase 2). See
 [docs/design.md](docs/design.md) and [docs/design-phase2.md](docs/design-phase2.md);
 a second seed is the next phase.
 
+## Quick start: pick your path, then run the steps in order
+
+Two independent choices:
+
+| Choice | Options | What it changes |
+|---|---|---|
+| **Edition** | **CE** (Community, default) or **EE** (Enterprise) | CE uses only public images. EE needs the image pull secret Kubermatic gave you (`secrets/imagepullsecret.json`) and `EDITION=ee` in `config.env`. Details: [Enterprise Edition](#enterprise-edition). An existing cluster cannot switch edition (`down`, then `up`). |
+| **Where it runs** | **Local** (this machine) or **Remote** (another Ubuntu/Debian box over SSH) | Local: you run `./kkp-local.sh <cmd>`. Remote: you run `./kkp-local.sh remote <user@host> <cmd>` from your laptop, the repo and your config/secrets are copied to the box and the command runs there (long ones inside tmux, logged). Details: [Running on another machine](#running-on-another-machine). |
+
+Every path needs a **real terminal** (sudo asks for a password; the script re-runs itself as root because it needs rootful podman).
+Never commit `config.env`, `secrets/*` (except the `.example` files) or kubeconfigs; they are gitignored and `up` refuses to run if they are not.
+
+### 1. Configure (same for all paths, on your laptop / local machine)
+```
+cp config.env.example config.env                       # set VERSION (release tag such as v2.31.4, or a FULL 40-char commit sha)
+cp secrets/secrets.env.example secrets/secrets.env     # replace every CHANGEME (dex password hash, cookie keys, ...)
+```
+Optional in `config.env`: `DOMAIN`, `SEED_MLA`, `USERCLUSTER_MLA`, `USERCLUSTER=<name>`, `HOST_HTTP_PORT`/`HOST_HTTPS_PORT`
+(see [Optional features](#optional-features-all-default-off) and [reverse proxy](#when-8043-are-taken-a-reverse-proxy-in-front)).
+Either MLA switch needs the IAP keys in `secrets/secrets.env` filled in.
+
+**EE only, additionally:**
+```
+# in config.env:  EDITION=ee
+cp secrets/imagepullsecret.json.example secrets/imagepullsecret.json   # paste the real Docker-config JSON, then: chmod 600 secrets/imagepullsecret.json
+```
+
+### 2a. Local machine
+```
+./kkp-local.sh prereqs check      # read-only report, no sudo; fix every FAIL
+./kkp-local.sh prereqs install    # optional, Debian/Ubuntu only: lists what it will change, asks, then installs
+./kkp-local.sh prereqs check      # should be clean now
+./kkp-local.sh up                 # sudo password, then fetch, create cluster, install, create the Seed (and the optional parts)
+./kkp-local.sh status
+./kkp-local.sh down               # when done: deletes the cluster (registry mirrors are kept)
+```
+
+### 2b. Remote machine (from your laptop)
+The box needs Ubuntu/Debian, SSH access and sudo. `<host>` is `user@address`.
+```
+./kkp-local.sh remote <host> prereqs check      # same checks, on the box
+./kkp-local.sh remote <host> prereqs install    # sudo password prompt; installs podman, tmux, rsync, kind, helm, kubectl, tuning
+./kkp-local.sh remote <host> prereqs check      # should be clean now
+./kkp-local.sh remote <host> up                 # syncs repo + config + secrets, runs in tmux, logged; survives a dropped SSH
+./kkp-local.sh remote <host> attach             # reattach to the running session (Ctrl-b d detaches)
+./kkp-local.sh remote <host> log                # last lines of the newest run log
+./kkp-local.sh remote <host> fetch              # copy the user-cluster kubeconfig(s) and logs to ./remote/<host>/
+./kkp-local.sh remote <host> down               # when done
+```
+Notes for remote runs: the SSH key passphrase is asked once per command (`ssh-add` beforehand avoids it); the
+sudo password is asked on the box; the dashboard is at the box's address (`https://kkp.<box-IP>.nip.io`, or
+your `DOMAIN` behind a reverse proxy). The seed's kubeconfig stays on the box (it points at its `127.0.0.1`):
+use `./kkp-local.sh remote <host> kubectl get pods -A`, or an SSH tunnel to its API port. Only user-cluster
+kubeconfigs are fetched; they work from your laptop without a tunnel as long as `<cluster-id>.<seed>.<domain>`
+resolves to the box.
+
+### 3. After `up`
+- Dashboard URL and login are printed at the end of `up` (e-mail = `DASHBOARD_LOGIN_EMAIL` and password = the one you hashed, both from `secrets/secrets.env`; accept the self-signed CA warning).
+- With `USERCLUSTER=<name>` set, `up` also creates and joins a user cluster. Otherwise: `./kkp-local.sh usercluster create <name>` then `usercluster join <name>` (prefix with `remote <host>` for a remote box).
+- Re-running `up` with `RECREATE_CLUSTER=false` reuses the existing cluster; with the default it is recreated.
+- If something fails, the log of a remote run is in `./remote/<host>/logs/` after `fetch`, and on the box in `~/kkp-local-runner/logs/`.
+
 ## Prerequisites
 `./kkp-local.sh prereqs check` reports what is missing (it changes nothing and needs no
 sudo); `./kkp-local.sh prereqs install` installs the missing pieces on Debian/Ubuntu
@@ -234,7 +296,7 @@ IPv4 from the default route (any interface name), or `DOMAIN` if set.
 `tests/run.sh` (unit tests, no cluster needed) and `shellcheck kkp-local.sh lib/*.sh tests/*.sh`.
 
 ## Notes
-- Only public CE images are supported (no pull secret handling yet).
+- CE uses public images only. EE needs the pull secret, see [Enterprise Edition](#enterprise-edition).
 - The installer blocks at Gateway readiness until `ca-issuer` exists, so the
   issuer is applied concurrently (see `docs/spike-gateway.md`).
 - Maintainer/test knob: `KKP_HOST_HTTP_PORT` / `KKP_HOST_HTTPS_PORT` change the

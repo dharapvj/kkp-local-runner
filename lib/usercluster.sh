@@ -202,9 +202,31 @@ usercluster_create() {
   wait_cluster_running "$kubeconfig" "$id" "${USERCLUSTER_TIMEOUT_SECONDS:-900}"
 }
 
+# The project all user clusters of this tool live in (templates/2.31/usercluster/usercluster.yaml.tmpl).
+KKP_PROJECT_ID=kkplocalp1
+
+# usercluster_wait_mla_org <kubeconfig>: waits until the project has the annotation mla.k8c.io/organization,
+# which KKP's org controller sets once Grafana has created the project's org. KKP's datasource controller
+# looks that annotation up when MLA is enabled on a cluster; if it is missing it returns WITHOUT retrying
+# (it does not watch Projects), so mla-gateway-ext is never created and the cluster stalls. Enabling MLA has
+# to wait for it.
+usercluster_wait_mla_org() {
+  local kubeconfig="$1" i org max="${MLA_ORG_WAIT_ATTEMPTS:-60}"
+  for ((i = 1; i <= max; i++)); do
+    org="$(kubectl --kubeconfig "$kubeconfig" get project "$KKP_PROJECT_ID" \
+      -o jsonpath='{.metadata.annotations.mla\.k8c\.io/organization}' 2>/dev/null || true)"
+    [ -z "$org" ] || return 0
+    [ "$i" -ne 1 ] || echodate "Waiting for project ${KKP_PROJECT_ID} to get its Grafana org (annotation mla.k8c.io/organization) before enabling MLA."
+    sleep "${MLA_ORG_WAIT_SLEEP:-10}"
+  done
+  echodate "Error: project ${KKP_PROJECT_ID} never got the annotation mla.k8c.io/organization (Grafana of the user-cluster MLA is not ready); not enabling MLA on the cluster, which would stall it. Check: kubectl -n mla get pods" >&2
+  return 1
+}
+
 # usercluster_enable_mla <kubeconfig> <name>: switches MLA on for an existing cluster (used when
-# it was created while the MLA stacks were still installing).
+# it was created while the MLA stacks were still installing), once the project's Grafana org exists.
 usercluster_enable_mla() {
+  usercluster_wait_mla_org "$1" || return 1
   echodate "Enabling MLA on user cluster '${2}'."
   kubectl --kubeconfig "$1" patch cluster "$(cluster_id_for "$2")" --type merge \
     -p '{"spec":{"mla":{"loggingEnabled":true,"monitoringEnabled":true}}}'

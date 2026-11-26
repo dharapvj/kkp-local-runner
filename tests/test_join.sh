@@ -64,6 +64,25 @@ assert_eq "700" "$(stat -c %a "$sd/demo")" "state dir created 700"
 assert_ok "own 700 dir accepted" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
 chmod 777 "$sd/demo"
 assert_fail "world-writable state dir refused" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
+# --- if mla-gateway-ext still does not appear, the stuck MLA controller is nudged (mla-force-reconcile) at most twice
+nn="$(mktemp -d)"; : >"$nn/events"
+# shellcheck disable=SC2317  # kubectl stub, called indirectly
+kubectl() {
+  case "$*" in
+    *"annotate cluster"*) echo "ANNOTATE $*" >>"$nn/events"; : >"$nn/nudged" ;;
+    *"get svc mla-gateway-ext"*) [ -f "$nn/nudged" ] && [ -z "${NEVER:-}" ] && printf 31581 || return 1 ;;
+  esac
+  return 0
+}
+MLA_TUNNEL_WAIT_SLEEP=0 tunnels_add_mla_gateway /kc demo >/dev/null 2>&1 || true
+assert_eq "1" "$(grep -c ANNOTATE "$nn/events")" "a stalled gateway gets one nudge, and once the service appears nothing more"
+assert_contains "$(cat "$nn/events")" "annotate cluster $(cluster_id_for demo) mla-force-reconcile=" "the known workaround annotation on the cluster"
+assert_contains "$(cat "$nn/events")" "--overwrite" "overwritten so a later nudge fires again"
+: >"$nn/events"; rm -f "$nn/nudged"
+NEVER=1 MLA_TUNNEL_WAIT_SLEEP=0 tunnels_add_mla_gateway /kc demo >/dev/null 2>&1 || true
+assert_eq "2" "$(grep -c ANNOTATE "$nn/events")" "never appearing: nudged twice, not endlessly"
+unset -f kubectl; rm -rf "$nn"
+
 # --- the warning that suggests `usercluster tunnels <name> start` must be copy-pasteable from the laptop
 out="$(KKP_REMOTE_HOST=user@192.0.2.10 MLA_TUNNEL_WAIT_SLEEP=0 MLA_TUNNEL_WAIT_ATTEMPTS=1 bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; kubectl() { return 1; }; tunnels_add_mla_gateway /kc demo" 2>&1)"
 assert_contains "$out" "./kkp-local.sh remote user@192.0.2.10 usercluster tunnels demo start" "remote run: the warning includes the host"

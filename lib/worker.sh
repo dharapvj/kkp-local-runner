@@ -166,6 +166,14 @@ tunnels_add_mla_gateway() {
       tunnels_start "$kubeconfig" "$name"
       return
     fi
+    # KKP's MLA datasource controller can give up for good when it ran before the project's Grafana org
+    # existed (it never retries on its own). A forced reconcile (twice at most) wakes it up; it only helps
+    # once the org annotation exists, which enabling MLA now waits for.
+    if [ "$i" -eq 12 ] || [ "$i" -eq 24 ]; then
+      echodate "mla-gateway-ext still missing; nudging the MLA controller (mla-force-reconcile on the cluster)."
+      kubectl --kubeconfig "$kubeconfig" annotate cluster "$(cluster_id_for "$name")" \
+        "mla-force-reconcile=$(date +%s)" --overwrite >/dev/null 2>&1 || true
+    fi
     sleep "${MLA_TUNNEL_WAIT_SLEEP:-5}"
   done
   echodate "WARNING: service mla-gateway-ext did not appear in ${ns}; MLA data cannot reach the seed until its tunnel runs. Later: $(kkp_cmd usercluster tunnels "${name}" start)"

@@ -190,6 +190,13 @@ apiserver). Without the tunnel the agents log `connection refused` and Grafana s
 `./kkp-local.sh usercluster tunnels <name> status`; add it with `... tunnels <name> start`. The host
 firewall must let the worker (on the same machine) reach that port, as it does for the apiserver one.
 
+**MLA race.** KKP's datasource controller needs the project's annotation `mla.k8c.io/organization` (set once
+Grafana created the project's org) when MLA is enabled on a cluster; if it is missing it gives up without
+retrying, and `mla-gateway-ext` never appears. So a new cluster is created without MLA and MLA is switched on
+only after that annotation exists (`MLA_ORG_WAIT_ATTEMPTS`, default 60, × `MLA_ORG_WAIT_SLEEP`, default 10s;
+on timeout MLA is left off and the reason is printed). If the service still is missing, the cluster gets
+`mla-force-reconcile=<ts>` at most twice while the tunnel step waits. This is a workaround for KKP behaviour.
+
 ## Colored output and kubeconfigs
 When output goes to a terminal, errors are red, warnings yellow and `ok` lines green (`scripts/colorize.sh`;
 `NO_COLOR=1` or `KKP_COLOR=never` turn it off, `KKP_COLOR=always` forces it). Logs written by the remote

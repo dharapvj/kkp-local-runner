@@ -250,7 +250,12 @@ cmd_usercluster_create() {
   # the owner binding needs DASHBOARD_LOGIN_EMAIL from the secrets file
   preflight_secrets "$ROOT" "$SECRETS_FILE"
   trap hand_back_files EXIT
-  usercluster_create "$KUBECONFIG_FILE" "$1"
+  # A new cluster is created WITHOUT MLA and gets it once the project's Grafana org exists (enabling it
+  # earlier can stall KKP's MLA controller for good); an existing cluster keeps what it has.
+  USERCLUSTER_RENDER_MLA=false usercluster_create "$KUBECONFIG_FILE" "$1" || return 1
+  if [ "$USERCLUSTER_MLA" = true ]; then
+    usercluster_enable_mla "$KUBECONFIG_FILE" "$1"
+  fi
 }
 cmd_usercluster_join() {
   require_cluster

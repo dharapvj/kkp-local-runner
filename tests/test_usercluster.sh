@@ -43,6 +43,32 @@ out="$(pick_k8s_version v1.35.8 "" 2>&1)"
 assert_contains "$out" "no versions were read" "an empty offered list is reported as such, not as a minor mismatch"
 assert_fail "no offered versions at all fails" pick_k8s_version v1.33.1 ""
 
+# --- MLA enabling waits for the project's Grafana org annotation (KKP's datasource controller gives up for good if
+# MLA is enabled on a cluster before it exists, and then never creates mla-gateway-ext)
+assert_eq "kkplocalp1" "$(grep -m1 'name: kkplocalp1' "$ROOT/templates/2.31/usercluster/usercluster.yaml.tmpl" | awk '{print $2}')" "the template's project is the one the code waits on"
+polls="$tmp/org.polls"; : >"$polls"
+kubectl() {
+  case "$*" in
+    *"get project"*)
+      echo x >>"$polls"
+      if [ "$(wc -l <"$polls")" -gt "${ORG_AFTER:-0}" ]; then printf '2'; fi ;;
+    *"patch cluster"*) echo "PATCHED" >>"$tmp/org.events" ;;
+  esac
+  return 0
+}
+rm -f "$tmp/org.events"
+ORG_AFTER=3 MLA_ORG_WAIT_SLEEP=0 usercluster_enable_mla /kc demo >/dev/null 2>&1; rc=$?
+assert_eq "0" "$rc" "enabling succeeds once the annotation has appeared"
+assert_eq "4" "$(wc -l <"$polls" | tr -d ' ')" "it polled until the annotation showed up"
+assert_eq "1" "$(grep -c PATCHED "$tmp/org.events")" "and patched exactly once, after that"
+: >"$polls"; rm -f "$tmp/org.events"
+out="$(ORG_AFTER=9999 MLA_ORG_WAIT_ATTEMPTS=3 MLA_ORG_WAIT_SLEEP=0 usercluster_enable_mla /kc demo 2>&1)"; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "no annotation within the time: enabling fails"
+assert_eq "no" "$([ -f "$tmp/org.events" ] && echo yes || echo no)" "WITHOUT patching (patching now would trigger the stall)"
+assert_contains "$out" "mla.k8c.io/organization" "naming what it waited for"
+assert_contains "$out" "kkplocalp1" "and which project"
+unset -f kubectl
+
 # --- usercluster_kubectl_hint: where to find the kubeconfig, from where the user is typing
 out="$(unset KKP_REMOTE_HOST; usercluster_kubectl_hint demo /srv/kkp/demo-admin.kubeconfig)"
 assert_contains "$out" "kubectl --kubeconfig /srv/kkp/demo-admin.kubeconfig get nodes" "local run: the file on this machine"
@@ -99,6 +125,7 @@ assert_eq "0" "$(grep -c PROBE-CALLED "$calls")" "no webhook probe for an existi
 kubectl() {
   echo "$*" >>"$calls"
   case "$*" in
+    *"get project"*) printf "2" ;;
     *"get nodes"*) printf 'v1.33.1' ;;
     *"get cluster"*"spec.version"*) printf '%s' "${EXISTING_VERSION:-}" ;;
     *"get cluster"*"status.phase"*) printf 'Running' ;;

@@ -56,7 +56,7 @@ assert_ok "shipped templates render" render_templates templates/2.31 "$tmp/r"
 assert_eq "0" "$(grep -rc '__[A-Z_]*__' "$tmp/r" | awk -F: '{s+=$2} END {print s}')" "no tokens left"
 assert_contains "$(cat "$tmp/r/helm-values.yaml")" "nodePort: 30443" "gateway nodeport pinned"
 assert_contains "$(cat "$tmp/r/helm-values.yaml")" "replicaCount: 1" "dex single replica"
-assert_contains "$(cat "$tmp/r/kubermatic.yaml")" "defaultApplicationCatalog" "application catalog disabled"
+assert_eq "0" "$(grep -c defaultApplicationCatalog "$tmp/r/kubermatic.yaml")" "CE: no application catalog setting (EE enables it, see test_mla.sh)"
 assert_contains "$(cat "$tmp/r/kubermatic.yaml")" "masterController:" "light resource requests for kubermatic components"
 
 rm -rf "$tmp"

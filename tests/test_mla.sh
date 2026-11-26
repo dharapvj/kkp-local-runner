@@ -80,6 +80,13 @@ import yaml
 d = yaml.safe_load(open('$tmp/ee/kubermatic.yaml'))
 print(d['spec']['imagePullSecret'].strip())")"
 assert_eq "$json" "$got" "the YAML value round-trips to exactly the JSON"
+# the default application catalog is switched on explicitly for EE only (not on by default in KubermaticConfiguration)
+assert_eq "true" "$(python3 -c "
+import yaml
+print(str(yaml.safe_load(open('$tmp/ee/kubermatic.yaml'))['spec']['applications']['defaultApplicationCatalog'].get('enable')).lower())")" "EE: default application catalog enabled"
+assert_eq "none" "$(python3 -c "
+import yaml
+print(str(yaml.safe_load(open('$tmp/ce/kubermatic.yaml'))['spec'].get('applications', {}).get('defaultApplicationCatalog', {}).get('enable', 'none')).lower())")" "CE: not set"
 assert_contains "$(cat "$tmp/ee/kubermatic.yaml")" "clientID: kubermatic" "the rest of the config is intact"
 if (unset IMAGE_PULL_SECRET_JSON; EDITION_EE=true render_templates "$root/templates/2.31" "$tmp/ee2" >/dev/null 2>&1); then
   echo "  FAIL: EE without the secret rendered a config"; FAILED=1

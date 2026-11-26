@@ -17,9 +17,13 @@ spec:
       # leaf cert (CA:FALSE) can never be its own trust anchor.
       name: ca-issuer
   # Light footprint for a single-node kind cluster.
+{{#IF EDITION_EE}}
   applications:
+    # EE only (the CE operator ignores it). Not on by default in KubermaticConfiguration, so set explicitly:
+    # installs the default ApplicationDefinitions (cheap CRs) so user clusters can use applications.
     defaultApplicationCatalog:
-      enable: false
+      enable: true
+{{/IF}}
   api:
     resources:
       requests:

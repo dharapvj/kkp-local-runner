@@ -4,6 +4,16 @@
 #   ./kkp-local.sh up|down|status
 #   ./kkp-local.sh usercluster create|join|delete|tunnels <name> ...
 
+# Colour the output (errors red, warnings yellow) when it goes to a terminal: run this script again with
+# its output piped through scripts/colorize.sh. Prompts are written to /dev/tty so the line filter cannot
+# hold them back (lib/prereqs_install.sh). KKP_COLOR=never / NO_COLOR turn it off, KKP_COLOR=always forces it.
+if [ -z "${KKP_COLORIZED:-}" ] && [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] \
+  && { [ -t 1 ] || [ "${KKP_COLOR:-}" = always ]; }; then
+  export KKP_COLORIZED=1
+  "${BASH_SOURCE[0]}" "$@" 2>&1 | bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/colorize.sh"
+  exit "${PIPESTATUS[0]}"
+fi
+
 set -euo pipefail
 umask 077
 
@@ -26,7 +36,7 @@ usage() {
   cat >&2 <<EOT
 Usage: $0 {up|down|status}
        $0 usercluster versions
-       $0 usercluster create|join|delete <name>
+       $0 usercluster create|join|delete|kubeconfig <name>
        $0 usercluster tunnels <name> start|stop|status
        $0 prereqs check|install [--yes]
        $0 remote <host> <command...> | attach | fetch | kubectl <args...>
@@ -39,7 +49,7 @@ case "${1:-}" in
   usercluster)
     case "${2:-}" in
       versions) [ $# -eq 2 ] || usage ;;
-      create | join | delete)
+      create | join | delete | kubeconfig)
         [ $# -eq 3 ] || usage
         valid_cluster_name "$3" || exit 1
         ;;
@@ -252,6 +262,14 @@ cmd_usercluster_tunnels() {
   require_cluster
   "tunnels_$2" "$KUBECONFIG_FILE" "$1"
 }
+# writes <name>-admin.kubeconfig (private) next to the seed kubeconfig and prints its path
+cmd_usercluster_kubeconfig() {
+  require_cluster
+  trap hand_back_files EXIT
+  usercluster_admin_kubeconfig "$KUBECONFIG_FILE" "$1" "${ROOT}/${1}-admin.kubeconfig" || return 1
+  echo "${ROOT}/${1}-admin.kubeconfig"
+}
+
 cmd_usercluster_versions() {
   require_cluster
   usercluster_versions "$KUBECONFIG_FILE"

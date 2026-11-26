@@ -39,6 +39,23 @@ KKP_LOG_TS=20261126-101700 bash "$root/scripts/run-logged.sh" "$tmp/logs" "$tmp/
 assert_eq "0" "$(find "$tmp/logs" -name '*..*' -o -name '*;*' | wc -l)" "the slug only keeps [a-z0-9-]"
 assert_eq "yes" "$([ -f "$tmp/logs/20261126-101700-a-b-c-d.log" ] && echo yes || echo no)" "sanitised name"
 
+# colors only decorate the display: the LOG FILE stays plain text
+cat >"$tmp/fake2.sh" <<'EOT'
+#!/bin/bash
+echo "Error: something failed"
+echo "WARNING: careful"
+echo "fine"
+EOT
+chmod +x "$tmp/fake2.sh"
+out="$(KKP_COLOR=always KKP_LOG_TS=20261126-102000 bash "$root/scripts/run-logged.sh" "$tmp/logs" "$tmp/fake2.sh" color 2>&1)"
+assert_contains "$out" $'\033[1;31m' "the displayed output has color"
+assert_eq "0" "$(grep -c $'\033' "$tmp/logs/20261126-102000-color.log")" "but the log file has no escape codes"
+assert_contains "$(cat "$tmp/logs/20261126-102000-color.log")" "Error: something failed" "the log still has the text"
+out="$(KKP_COLOR=never KKP_LOG_TS=20261126-102100 bash "$root/scripts/run-logged.sh" "$tmp/logs" "$tmp/fake2.sh" nocolor 2>&1)"
+assert_eq "0" "$(grep -c $'\033' <<<"$out")" "KKP_COLOR=never: plain display"
+FAKE_EXIT=4 KKP_COLOR=always KKP_LOG_TS=20261126-102200 bash "$root/scripts/run-logged.sh" "$tmp/logs" "$tmp/fake.sh" rc >/dev/null 2>&1
+assert_eq "4" "$?" "the command's exit status survives the color filter"
+
 # no command: usage error, nothing created
 out="$(bash "$root/scripts/run-logged.sh" "$tmp/none" 2>&1)"; rc=$?
 assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "no command is an error"

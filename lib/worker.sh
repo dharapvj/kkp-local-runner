@@ -187,13 +187,25 @@ tunnels_status() {
   tunnels_status_dir "$(tunnel_state_dir "$2")"
 }
 
-# usercluster_admin_kubeconfig <kubeconfig> <name> <out>
+# usercluster_admin_kubeconfig <kubeconfig> <name> <out>: the cluster's admin kubeconfig, mode 600. A failed
+# read (cluster not ready, no such cluster) fails and leaves no empty file.
 usercluster_admin_kubeconfig() {
-  local kubeconfig="$1" name="$2" out="$3" id
+  local kubeconfig="$1" name="$2" out="$3" id data tmp
   id="$(cluster_id_for "$name")"
-  kubectl --kubeconfig "$kubeconfig" get secret admin-kubeconfig -n "cluster-${id}" \
-    -o jsonpath='{.data.kubeconfig}' | base64 -d >"$out"
-  chmod 600 "$out"
+  data="$(kubectl --kubeconfig "$kubeconfig" get secret admin-kubeconfig -n "cluster-${id}" \
+    -o jsonpath='{.data.kubeconfig}' 2>/dev/null)" || data=""
+  if [ -z "$data" ]; then
+    echo "Error: could not read the admin kubeconfig of cluster '${name}' (does it exist and is the control plane up?)." >&2
+    return 1
+  fi
+  tmp="$(mktemp "${out}.XXXXXX")"
+  if ! printf '%s' "$data" | base64 -d >"$tmp" 2>/dev/null || [ ! -s "$tmp" ]; then
+    rm -f "$tmp"
+    echo "Error: the admin kubeconfig of '${name}' could not be decoded." >&2
+    return 1
+  fi
+  chmod 600 "$tmp"
+  mv "$tmp" "$out"
 }
 
 # worker_remove <name>: container and its /var volume.

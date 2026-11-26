@@ -40,7 +40,7 @@ for args in "usercluster" "usercluster bogus x" "usercluster create" "usercluste
 done
 
 # create/delete need a cluster: without a kubeconfig they say so, naming `up`
-for args in "usercluster create demo" "usercluster delete demo" "usercluster join demo" "usercluster tunnels demo status" "usercluster versions"; do
+for args in "usercluster create demo" "usercluster delete demo" "usercluster join demo" "usercluster kubeconfig demo" "usercluster tunnels demo status" "usercluster versions"; do
   # shellcheck disable=SC2086
   out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run $args)"; rc=$?
   assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "'${args}' without a cluster exits non-zero"
@@ -48,6 +48,18 @@ for args in "usercluster create demo" "usercluster delete demo" "usercluster joi
 done
 out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run usercluster versions)"
 assert_contains "$out" "no cluster found" "usercluster versions needs a cluster (and is a real subcommand)"
+
+out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig run usercluster kubeconfig demo)"
+assert_contains "$out" "no cluster found" "usercluster kubeconfig is a real subcommand (needs a cluster)"
+
+# colour: the wrapper colours a terminal-bound run, keeps the exit status, and NO_COLOR turns it off
+out="$(KKP_COLOR=always KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig bash "$cli" usercluster versions 2>&1)"; rc=$?
+assert_contains "$out" $'\033[1;31m' "an Error: line is red when colour is on"
+assert_eq "1" "$rc" "the exit status passes through the colour filter"
+out="$(NO_COLOR=1 KKP_COLOR=always KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig bash "$cli" usercluster versions 2>&1)"
+assert_eq "0" "$(grep -c $'\033' <<<"$out")" "NO_COLOR: plain output"
+out="$(KKP_KUBECONFIG_FILE=/nonexistent/kubeconfig bash "$cli" usercluster versions 2>&1)"
+assert_eq "0" "$(grep -c $'\033' <<<"$out")" "not a terminal and not forced: plain output (logs and pipes stay clean)"
 
 # create needs the secrets (owner email): refuses before touching the cluster
 touch "$stubs/fake-kubeconfig"

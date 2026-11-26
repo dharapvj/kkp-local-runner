@@ -27,8 +27,16 @@ mkdir -p "$dir" && chmod 700 "$dir" || exit 1
 log="${dir}/${ts}-${slug}.log"
 ln -sfn "$(basename "$log")" "${dir}/latest.log"
 
-echo "Logging to ${log}" | tee -a "$log"
-"$prog" "$@" 2>&1 | tee -a "$log"
+# colours decorate the DISPLAY only; the log file stays plain text
+cdir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+use_color=0
+if [ -z "${NO_COLOR:-}" ] && [ "${KKP_COLOR:-auto}" != never ] && { [ -t 1 ] || [ "${KKP_COLOR:-}" = always ]; }; then
+  use_color=1
+fi
+display() { if [ "$use_color" = 1 ]; then bash "${cdir}/colorize.sh"; else cat; fi; }
+
+echo "Logging to ${log}" | tee -a "$log" | display
+"$prog" "$@" 2>&1 | tee -a "$log" | display
 rc="${PIPESTATUS[0]}"
-echo "[exit ${rc}]" | tee -a "$log"
+echo "[exit ${rc}]" | tee -a "$log" | display
 exit "$rc"

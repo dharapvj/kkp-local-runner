@@ -190,6 +190,17 @@ apiserver). Without the tunnel the agents log `connection refused` and Grafana s
 `./kkp-local.sh usercluster tunnels <name> status`; add it with `... tunnels <name> start`. The host
 firewall must let the worker (on the same machine) reach that port, as it does for the apiserver one.
 
+## Colored output and kubeconfigs
+When output goes to a terminal, errors are red, warnings yellow and `ok` lines green (`scripts/colorize.sh`;
+`NO_COLOR=1` or `KKP_COLOR=never` turn it off, `KKP_COLOR=always` forces it). Logs written by the remote
+runs stay plain text; only the display is coloured.
+
+Getting the user-cluster kubeconfig: `usercluster join` writes `<name>-admin.kubeconfig` on the machine that
+runs the stack; `./kkp-local.sh remote <host> fetch` copies it (and the logs) to `./remote/<host>/`. If it is
+missing, `./kkp-local.sh usercluster kubeconfig <name>` (or `remote <host> usercluster kubeconfig <name>`,
+then `fetch`) writes it again. It points at `<cluster-id>.<seed>.<domain>:<nodeport>`, so that name must
+resolve to the machine and the tunnels must be running (`usercluster tunnels <name> status`).
+
 ## Machine tuning
 ```
 KIND_CPUS=8                              # cap the node's and worker's CPU (podman update --cpus)

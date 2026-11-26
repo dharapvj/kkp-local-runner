@@ -64,6 +64,24 @@ assert_eq "700" "$(stat -c %a "$sd/demo")" "state dir created 700"
 assert_ok "own 700 dir accepted" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
 chmod 777 "$sd/demo"
 assert_fail "world-writable state dir refused" bash -c "source lib/common.sh; source lib/registry.sh; source lib/usercluster.sh; source lib/worker.sh; KKP_STATE_DIR=$sd ensure_state_dir demo"
+# --- usercluster_admin_kubeconfig: writes the admin kubeconfig privately; a failed read must not leave an empty file
+ak="$(mktemp -d)"
+# shellcheck disable=SC2317  # kubectl stub, called indirectly
+kubectl() {
+  case "$*" in
+    *"get secret admin-kubeconfig"*) [ -n "${NO_SECRET:-}" ] && return 1; printf '%s' "$(printf 'apiVersion: v1\nclusters: []\n' | base64 -w0)" ;;
+  esac
+}
+usercluster_admin_kubeconfig /kc demo "$ak/demo-admin.kubeconfig" >/dev/null 2>&1; rc=$?
+assert_eq "0" "$rc" "writes the admin kubeconfig"
+assert_contains "$(cat "$ak/demo-admin.kubeconfig")" "apiVersion: v1" "decoded content"
+assert_eq "600" "$(stat -c %a "$ak/demo-admin.kubeconfig")" "private (it is an admin credential)"
+rm -f "$ak/demo-admin.kubeconfig"
+NO_SECRET=1 usercluster_admin_kubeconfig /kc demo "$ak/demo-admin.kubeconfig" >/dev/null 2>&1; rc=$?
+assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "a missing secret fails"
+assert_eq "no" "$([ -s "$ak/demo-admin.kubeconfig" ] && echo yes || echo no)" "and leaves no empty/partial file behind"
+unset -f kubectl; rm -rf "$ak"
+
 # --- the MLA gateway tunnel: the agents in the user cluster push to <cluster>.<seed>.<domain>:<nodeport>
 # of the seed's mla-gateway-ext, and only the apiserver/konnectivity ports were exposed on the host
 tt="$(mktemp -d)"; mkdir -p "$tt/bin"

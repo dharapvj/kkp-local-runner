@@ -185,7 +185,8 @@ prereqs_install() {
   # shellcheck disable=SC2001
   sed 's/^/  - /' <<<"$plan"
   if [ "${1:-}" != --yes ]; then
-    printf 'Proceed? [y/N] '
+    # to the terminal directly: a coloured/filtered stdout would hold a prompt without a newline back
+    { printf 'Proceed? [y/N] ' >/dev/tty; } 2>/dev/null || printf 'Proceed? [y/N] '
     read -r ans || ans=""
     [[ "$ans" =~ ^[Yy] ]] || { echo "Aborted; nothing changed."; return 0; }
   fi

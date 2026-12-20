@@ -28,6 +28,10 @@ spec:
     resources:
       requests:
         cpu: 100m
+{{#IF DASHBOARD_PIN}}
+    # the API is built into the dashboard repository's image, so it takes the dashboard's tag, not KKP's
+    dockerTag: __VAR_DASHBOARD_VERSION__
+{{/IF}}
   masterController:
     resources:
       requests:
@@ -36,6 +40,10 @@ spec:
     resources:
       requests:
         cpu: 100m
+{{#IF DASHBOARD_PIN}}
+    # the dashboard is its own repository with its own image tags (DASHBOARD_VERSION in config.env)
+    dockerTag: __VAR_DASHBOARD_VERSION__
+{{/IF}}
   featureGates:
     OIDCKubeCfgEndpoint: true
     OpenIDAuthPlugin: true

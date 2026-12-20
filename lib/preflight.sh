@@ -9,6 +9,25 @@ preflight_config() {
     return 1
   fi
   classify_version "$VERSION" >/dev/null || return 1
+  if [ "$(classify_version "$VERSION")" = dev ] && [ "${EDITION:-ce}" != ee ]; then
+    echo "Error: a local build (VERSION=${VERSION}) is an Enterprise Edition build; set EDITION=ee (and see secrets/imagepullsecret.json.example)." >&2
+    return 1
+  fi
+  # The dashboard has its own repository and its own image tags. A release tag's operator knows the matching
+  # dashboard tag; a commit sha's does not necessarily, so the dashboard commit must be named (it becomes
+  # spec.ui.dockerTag).
+  if [ "$(classify_version "$VERSION")" = sha ] && [ -z "${DASHBOARD_VERSION:-}" ]; then
+    echo "Error: VERSION is a commit sha, so DASHBOARD_VERSION must name the dashboard image too (the full 40-char commit sha of a quay.io/kubermatic/dashboard[-ee] image built by the dashboard CI, e.g. the head of its main branch)." >&2
+    return 1
+  fi
+  if [ -n "${DASHBOARD_VERSION:-}" ]; then
+    local dk
+    dk="$(classify_version "$DASHBOARD_VERSION" 2>/dev/null)" || dk=""
+    if [ "$dk" = tag ] || { [ "$dk" = sha ] && [ "${#DASHBOARD_VERSION}" -eq 40 ]; }; then :; else
+      echo "Error: DASHBOARD_VERSION '${DASHBOARD_VERSION}' must be a dashboard release tag (v2.31.0) or a full 40-char commit sha." >&2
+      return 1
+    fi
+  fi
   if [ -n "${EDITION:-}" ] && ! valid_edition "$EDITION"; then
     echo "Error: EDITION must be ce or ee, got '${EDITION}'." >&2
     return 1

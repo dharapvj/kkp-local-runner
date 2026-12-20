@@ -154,6 +154,16 @@ remote_fetch() {
   echodate "Fetched into ${out}/ (use: kubectl --kubeconfig ${out}/<name>-admin.kubeconfig ...)."
 }
 
+# _remote_ship_if_dev <host> <command...>: `up` of a local build (VERSION=dev-...) needs the build on the host,
+# and .cache is not part of the repo sync.
+_remote_ship_if_dev() {
+  local host="$1"
+  shift
+  [ "${1:-}" = up ] || return 0
+  [ "$(classify_version "${VERSION:-}" 2>/dev/null)" = dev ] || return 0
+  dev_ship "$host" "$VERSION" "$CACHE_DIR"
+}
+
 remote_run() {
   local host="${1:-}" w session="${REMOTE_TMUX_SESSION:-kkp}" dir
   shift || true
@@ -199,14 +209,14 @@ remote_run() {
       echo "Error: tmux session '${session}' already exists on ${host}; use: ./kkp-local.sh remote ${host} attach (or end it first)." >&2
       return 1
     fi
-    remote_sync "$host" || return 1
+    remote_sync "$host" && _remote_ship_if_dev "$host" "$@" || return 1
     # tmux keeps the run alive if the SSH connection drops; the sudo prompt appears in the session
     ssh -t "${REMOTE_OPTS[@]}" "$host" "tmux -u new-session -s ${session} 'export LANG=C.UTF-8 LC_ALL=C.UTF-8 KKP_REMOTE_HOST=${host}; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*; echo \"[exit \$?] press Enter\"; read'"
   else
     if remote_is_long "$@"; then
       echodate "WARNING: no tmux on ${host}; running in the foreground (a dropped connection will stop the run)."
     fi
-    remote_sync "$host" || return 1
+    remote_sync "$host" && _remote_ship_if_dev "$host" "$@" || return 1
     if remote_is_long "$@"; then
       ssh -t "${REMOTE_OPTS[@]}" "$host" "export LANG=C.UTF-8 LC_ALL=C.UTF-8 KKP_REMOTE_HOST=${host}; cd ${dir} && bash scripts/run-logged.sh logs ./kkp-local.sh $*"
     else

@@ -8,7 +8,7 @@
 # `remote` only talks to another host, so those run as the invoking user; KKP_SKIP_SUDO is for tests.)
 needs_sudo() {
   [ $# -gt 0 ] && [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "$1" != remote ] \
-    && ! { [ "$1" = prereqs ] && [ "${2:-}" = check ]; }
+    && [ "$1" != build ] && ! { [ "$1" = prereqs ] && [ "${2:-}" = check ]; }
 }
 
 # `--sudo-preauth <args>`: only ask for the sudo password (on the terminal, not through any output filter),
@@ -26,7 +26,7 @@ umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-for lib in common guard fetch registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote deps proxy edition preflight; do
+for lib in common guard fetch dev registry kind domain secrets install mla memory usercluster worker optional platform prereqs prereqs_install remote deps proxy edition preflight; do
   # shellcheck disable=SC1090
   source "${ROOT}/lib/${lib}.sh"
 done
@@ -45,6 +45,7 @@ Usage: $0 {up|down|status}
        $0 usercluster create|join|delete|kubeconfig <name>
        $0 usercluster tunnels <name> start|stop|status
        $0 prereqs check|install [--yes]
+       $0 build [--fork <git-url>] [--ref <git-ref>]
        $0 remote <host> <command...> | attach | fetch | kubectl <args...>
 EOT
   exit 1
@@ -67,6 +68,21 @@ case "${1:-}" in
       *) usage ;;
     esac
     ;;
+  build)
+    shift
+    BUILD_FORK="" BUILD_REF=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --fork) [ $# -ge 2 ] || usage; BUILD_FORK="$2"; shift 2 ;;
+        --ref) [ $# -ge 2 ] || usage; BUILD_REF="$2"; shift 2 ;;
+        *) usage ;;
+      esac
+    done
+    [[ -z "$BUILD_REF" || "$BUILD_REF" =~ ^[A-Za-z0-9_][A-Za-z0-9._/@-]*$ ]] || { echo "Error: invalid --ref '${BUILD_REF}'." >&2; exit 1; }
+    [[ -z "$BUILD_FORK" || "$BUILD_FORK" =~ ^[A-Za-z0-9_][A-Za-z0-9@:/._~-]*$ ]] || { echo "Error: invalid --fork '${BUILD_FORK}'." >&2; exit 1; }
+    [ -z "$BUILD_FORK" ] || [ -n "$BUILD_REF" ] || { echo "Error: --fork needs --ref <branch>." >&2; exit 1; }
+    set -- build
+    ;;
   prereqs)
     case "${2:-}" in
       check) [ $# -eq 2 ] || usage ;;
@@ -83,7 +99,7 @@ esac
 
 # config.env supplies defaults; variables already set in the environment win.
 if [ -f "$CONFIG_FILE" ]; then
-  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS HOST_HTTP_PORT HOST_HTTPS_PORT EDITION ALLOW_EDITION_CHANGE; do
+  env_overrides="$(for v in VERSION DOMAIN RECREATE_CLUSTER SEED_MLA USERCLUSTER_MLA USERCLUSTER USERCLUSTER_K8S_VERSION KIND_CPUS KIND_NODE_IMAGE REMOTE_DIR REMOTE_SSH_OPTS REMOTE_TMUX_SESSION PARALLEL_INSTALL INSTALL_RETRIES INSTALL_RETRY_SLEEP INSTALLER_BUILD_DEPS HOST_HTTP_PORT HOST_HTTPS_PORT EDITION ALLOW_EDITION_CHANGE KKP_SRC DEV_UI_TAG DASHBOARD_VERSION; do
     if [ -n "${!v+x}" ]; then printf '%s=%q\n' "$v" "${!v}"; fi
   done)"
   set -a
@@ -93,7 +109,7 @@ if [ -f "$CONFIG_FILE" ]; then
   source <(printf '%s' "$env_overrides")
   set +a
 fi
-RECREATE_CLUSTER="${RECREATE_CLUSTER:-true}"
+RECREATE_CLUSTER="${RECREATE_CLUSTER:-false}"
 # The Seed resource name (templates/2.31/seed.yaml.tmpl). The dashboard builds the user-cluster MLA
 # URLs as <prefix>.<seed name>.<domain>, so the templates use it in those hostnames.
 SEED_NAME=kubermatic
@@ -112,7 +128,7 @@ USERCLUSTER="${USERCLUSTER:-}"
 # user namespace; see the old kind-install/HANDOFF.md). KKP_SKIP_SUDO is for tests.
 # `prereqs check` only reads the system, and `remote` only talks to another host,
 # so those run as the invoking user.
-if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "$1" != remote ] && ! { [ "$1" = prereqs ] && [ "$2" = check ]; }; then
+if [ "$(id -u)" -ne 0 ] && [ -z "${KKP_SKIP_SUDO:-}" ] && [ "$1" != remote ] && [ "$1" != build ] && ! { [ "$1" = prereqs ] && [ "$2" = check ]; }; then
   echo "Re-executing as root (rootful podman needed)."
   # sudo's secure_path would drop user-local tool dirs, so pass PATH explicitly;
   # HOME=/root keeps helm/kind state out of the invoking user's home.
@@ -186,11 +202,20 @@ cmd_up() {
   fi
   create_kind_cluster "$KIND_CLUSTER_NAME" "$KUBECONFIG_FILE" "$RECREATE_CLUSTER"
   edition_guard "$KUBECONFIG_FILE" "$EDITION"
+  if [ "$(classify_version "$VERSION")" = dev ]; then
+    dev_load_images "$KIND_CLUSTER_NAME" "${kkp_dir}/images.tar"
+  fi
   apply_cpu_limit "${KIND_CLUSTER_NAME}-control-plane" "${KIND_CPUS:-}"
   # hand the kubeconfig back right away (not only at exit), so it can be used
   # for debugging while a long install is still running
   hand_back_files
 
+  if [ "$(classify_version "$VERSION")" = dev ] && [ -z "${DASHBOARD_VERSION:-}" ]; then
+    DASHBOARD_VERSION="$(dev_dashboard_tag "$kkp_dir")" || { echo "Error: ${kkp_dir} has no dashboard-tag; rebuild with ./kkp-local.sh build." >&2; return 1; }
+  fi
+  DASHBOARD_PIN=false
+  [ -z "${DASHBOARD_VERSION:-}" ] || DASHBOARD_PIN=true
+  export DASHBOARD_PIN DASHBOARD_VERSION="${DASHBOARD_VERSION:-}"
   rm -rf "$RENDERED_DIR"
   render_templates "${ROOT}/templates/2.31" "$RENDERED_DIR"
   # secret-bearing overlay (optional), superimposed on the KubermaticConfiguration last
@@ -222,6 +247,7 @@ cmd_up() {
   patch_coredns_for_domain "$KUBECONFIG_FILE" "$KKP_DOMAIN"
   apply_seed "${kkp_dir}/kubermatic-installer" "$KUBECONFIG_FILE" "$RENDERED_DIR"
   wait_seed_healthy "$KUBECONFIG_FILE" 10m
+  verify_version_running "$KUBECONFIG_FILE" "$VERSION" "${DASHBOARD_VERSION:-}"
 
   install_optional_parts "${kkp_dir}/kubermatic-installer" "${kkp_dir}/charts" "$KUBECONFIG_FILE" "$RENDERED_DIR" "${RENDERED_DIR}/custom"
 
@@ -243,6 +269,25 @@ EOT
   if [ -n "$USERCLUSTER" ]; then
     usercluster_kubectl_hint "$USERCLUSTER" "${ROOT}/${USERCLUSTER}-admin.kubeconfig"
   fi
+}
+
+# build: images, installer and charts of the kubermatic checkout (KKP_SRC), optionally moved to a fork's branch
+# first. Runs as the invoking user (see lib/dev.sh); the tag to put into VERSION is printed at the end.
+cmd_build() {
+  local src tag
+  src="$(dev_src_dir)"
+  if [ -n "$BUILD_REF" ]; then
+    dev_checkout "$src" "$BUILD_REF" "$BUILD_FORK" || return 1
+  fi
+  tag="$(dev_build "$src" "$CACHE_DIR")" || return 1
+  cat <<EOT
+
+Built ${tag} (EE) from $(git -C "$src" log -1 --format='%h %s' HEAD).
+Install it with, in config.env or the environment:
+  VERSION=${tag}
+  EDITION=ee
+then: ./kkp-local.sh up        (remote: ./kkp-local.sh remote <host> up, which copies the build to the host)
+EOT
 }
 
 cmd_down() {

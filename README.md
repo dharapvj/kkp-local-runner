@@ -69,7 +69,7 @@ resolves to the box.
 ### 3. After `up`
 - Dashboard URL and login are printed at the end of `up` (e-mail = `DASHBOARD_LOGIN_EMAIL` and password = the one you hashed, both from `secrets/secrets.env`; accept the self-signed CA warning).
 - With `USERCLUSTER=<name>` set, `up` also creates and joins a user cluster. Otherwise: `./kkp-local.sh usercluster create <name>` then `usercluster join <name>` (prefix with `remote <host>` for a remote box).
-- Re-running `up` with `RECREATE_CLUSTER=false` reuses the existing cluster; with the default it is recreated.
+- Re-running `up` reuses the existing cluster by default; set `RECREATE_CLUSTER=true` to delete and recreate it.
 - If something fails, the log of a remote run is in `./remote/<host>/logs/` after `fetch`, and on the box in `~/kkp-local-runner/logs/`.
 
 ## Prerequisites
@@ -135,7 +135,7 @@ Dashboard: `https://kkp.<host-IP>.nip.io` (the host's primary IPv4; reachable fr
 `config.env`); accept the self-signed CA warning. Use the kubeconfig
 `./kkp-local-kubeconfig`, not your current context.
 
-Re-run `up` with `RECREATE_CLUSTER=false` to reuse the existing cluster.
+Re-run `up` as is to reuse the existing cluster (the default); set `RECREATE_CLUSTER=true` to recreate it.
 The 4 pull-through registry mirrors (`kind-registry-*`) persist across `down`;
 remove them with `podman rm -f kind-registry-{docker,quay,registryk8s,ghcr}`.
 
@@ -191,6 +191,39 @@ Joining needs rootful podman, `/sys/fs/bpf` mounted and unlimited memlock (ciliu
 Names: lowercase letters, digits and `-` (1-32 chars). Tunnel PID files live in
 `/run/kkp-local-tunnels` (root-only, cleared on reboot). Tunnels (apiserver, konnectivity and, with MLA, `mla-gateway`) last for the session; after a reboot (or WSL restart) run
 `usercluster tunnels <name> start`. `down` and a recreating `up` remove workers and tunnels.
+
+## Installing a commit sha: the dashboard needs its own
+
+The dashboard is a separate repository with its own image tags, so a Kubermatic commit sha says nothing about which
+dashboard to run. With a release tag the operator ships the matching dashboard tag; with `VERSION=<40-char sha>` you
+must name it: `DASHBOARD_VERSION=<40-char commit sha of the dashboard image>` (a dashboard release tag also works),
+otherwise `up` refuses to start. It is set as `spec.ui.dockerTag` and `spec.api.dockerTag` (the API is built into the dashboard repository's image,
+so it takes the dashboard's tag, not Kubermatic's), and `up` ends by checking that both run exactly that tag. For a release tag it is optional and overrides the shipped one.
+
+## Testing work in progress (your checkout or someone's fork)
+
+Release tags and CI commit shas (`VERSION=<40-char sha>`) cover released and merged code. Commit images exist only
+for commits the Kubermatic CI built (merged to main or a release branch), never for pull requests or forks. To run
+anything else, build it from the kubermatic checkout (`KKP_SRC`, default `../kubermatic`):
+```
+./kkp-local.sh build                                     # the checkout as it is (uncommitted changes included)
+./kkp-local.sh build --ref my-feature                    # a branch/commit of the checkout
+./kkp-local.sh build --fork https://github.com/someone/kubermatic.git --ref their-branch
+```
+`build` runs as you (no sudo; the checkout never gets root-owned files), needs go, make, podman, git and yq, and
+refuses to switch refs over uncommitted changes. It compiles with the EE build tag and builds the images the operator
+derives from its own tag (kubermatic-ee, addons, etcd-launcher, nodeport-proxy, kubeletdnat-controller,
+network-interface-manager, user-ssh-keys-agent) plus the installer and prepared charts, into `.cache/dev-<sha>[-dirty-<hash>]/`.
+It prints the `VERSION` to use; a dirty tree gets a hash suffix so two edits of one commit never share a tag.
+The dashboard is not built here: its newest published main build is used for the dashboard and the API (`DEV_UI_TAG=<tag>` to pick another; `up` pins it like `DASHBOARD_VERSION`).
+```
+# config.env:  VERSION=dev-0123456789ab   EDITION=ee      (EE only; needs secrets/imagepullsecret.json)
+./kkp-local.sh up                       # loads the images into the kind node; nothing is pushed anywhere
+./kkp-local.sh remote <host> up         # copies the build (rsync, incremental) to the host first
+```
+`up` ends by checking that the operator and the API run exactly `VERSION`. Known limit: the images are loaded into the
+kind node only; a user-cluster worker that itself pulls a KKP image (e.g. kubeletdnat-controller) would pull it from quay,
+where the dev tag does not exist.
 
 ## Enterprise Edition
 ```

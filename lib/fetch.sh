@@ -5,15 +5,17 @@
 KKP_IMAGE_REPO="${KKP_IMAGE_REPO:-quay.io/kubermatic/kubermatic}"
 KKP_EE_IMAGE_REPO="${KKP_EE_IMAGE_REPO:-quay.io/kubermatic/kubermatic-ee}"
 
-# classify_version <string>: prints "tag" or "sha", returns 1 for anything else.
+# classify_version <string>: prints "tag", "sha" or "dev" (a local build, lib/dev.sh); 1 for anything else.
 classify_version() {
   local v="$1"
   if [[ "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?$ ]]; then
     echo tag
   elif [[ "$v" =~ ^[0-9a-f]{7,40}$ ]]; then
     echo sha
+  elif [[ "$v" =~ ^dev-[0-9a-f]{12}(-dirty-[0-9a-f]{8})?$ ]]; then
+    echo dev
   else
-    echo "Error: VERSION '${v}' is neither a release tag (v2.31.0) nor a commit sha." >&2
+    echo "Error: VERSION '${v}' is neither a release tag (v2.31.0), a commit sha, nor a local build (dev-<sha>, see ./kkp-local.sh build)." >&2
     return 1
   fi
 }
@@ -75,6 +77,11 @@ fetch_kkp() {
   local version="$1" cache="$2" edition="${3:-ce}" authfile="${4:-}" kind dest tmp container repo method=image
   local -a auth=()
   kind="$(classify_version "$version")" || return 1
+  if [ "$kind" = dev ]; then
+    # a local build: nothing to download, it is prepared by `build` (and copied to a remote host)
+    dev_source_dir "$version" "$cache"
+    return
+  fi
   if [ "$kind" = sha ] && [ "${#version}" -ne 40 ]; then
     echo "Error: image tags use the full 40-char commit sha; got '${version}'." >&2
     return 1
@@ -138,5 +145,8 @@ fetch_kkp() {
   podman rm -f "$container" >/dev/null 2>&1
   rm -rf "$tmp"
   echo "Error: could not fetch ${repo}:${version}." >&2
+  if [ "$kind" = sha ]; then
+    echo "  Commit images exist only for commits the Kubermatic CI built (merged to main or a release branch), never for pull requests or forks. For work in progress use: ./kkp-local.sh build" >&2
+  fi
   return 1
 }

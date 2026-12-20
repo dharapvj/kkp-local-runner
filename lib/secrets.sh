@@ -46,6 +46,25 @@ check_required_secrets() {
   return "$rc"
 }
 
+# check_second_user: the optional second dashboard login. DASHBOARD_USER2_EMAIL and
+# DEX_USER2_PASSWORD_HASH must both be set or both be empty, and the e-mail must differ from
+# DASHBOARD_LOGIN_EMAIL. Exports DEX_USER2=true|false for the {{#IF DEX_USER2}} block of the
+# helm values (dex static password).
+check_second_user() {
+  local email="${DASHBOARD_USER2_EMAIL:-}" hash="${DEX_USER2_PASSWORD_HASH:-}"
+  export DEX_USER2=false
+  [ -n "$email" ] || [ -n "$hash" ] || return 0
+  if [ -z "$email" ] || [ -z "$hash" ] || [ "$email" = CHANGEME ] || [ "$hash" = CHANGEME ]; then
+    echo "Error: set both DASHBOARD_USER2_EMAIL and DEX_USER2_PASSWORD_HASH in secrets/secrets.env, or neither." >&2
+    return 1
+  fi
+  if [ "${email,,}" = "${DASHBOARD_LOGIN_EMAIL,,}" ]; then
+    echo "Error: DASHBOARD_USER2_EMAIL must differ from DASHBOARD_LOGIN_EMAIL." >&2
+    return 1
+  fi
+  export DEX_USER2=true
+}
+
 # apply_conditionals <text>: drops lines between `{{#IF NAME}}` and `{{/IF}}`
 # unless $NAME is "true", and removes the directive lines. Blocks do not nest.
 apply_conditionals() {

@@ -234,6 +234,9 @@ KKP ${VERSION} is up.
   Login     : ${DASHBOARD_LOGIN_EMAIL} / the password you hashed into secrets.env
   Kubeconfig: ${KUBECONFIG_FILE}
 EOT
+  if [ "${DEX_USER2:-false}" = true ]; then
+    echo "  Login 2   : ${DASHBOARD_USER2_EMAIL} (non-admin; log in with ${DASHBOARD_LOGIN_EMAIL} first, the first login becomes admin)"
+  fi
   if ! ports_are_default "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT"; then
     proxy_hint "$KKP_DOMAIN" "$KKP_HOST_HTTP_PORT" "$KKP_HOST_HTTPS_PORT" "$(detect_ip)" "$SEED_MLA" "$USERCLUSTER_MLA" "$SEED_NAME"
   fi

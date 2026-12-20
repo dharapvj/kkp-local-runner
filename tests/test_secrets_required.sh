@@ -21,4 +21,15 @@ assert_eq "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)" "missing IAP secrets fail
 assert_contains "$out" "DEX_IAP_GRAFANA_SECRET" "missing secret is named"
 out="$(DEX_ISSUER_CLIENT_SECRET=CHANGEME check_required_secrets 2>&1)"
 assert_contains "$out" "DEX_ISSUER_CLIENT_SECRET" "CHANGEME value is named"
+
+# check_second_user: optional, both or neither, must differ from the main login
+second() { bash -c "source lib/common.sh; source lib/secrets.sh; DASHBOARD_LOGIN_EMAIL=Me@example.com; $1 check_second_user && echo \"\$DEX_USER2\""; }
+assert_eq "false" "$(second '')" "no second user: switch off"
+assert_eq "true" "$(second 'DASHBOARD_USER2_EMAIL=dev@example.com DEX_USER2_PASSWORD_HASH=h')" "both set: switch on"
+assert_fail "only the e-mail fails" bash -c "source lib/common.sh; source lib/secrets.sh; DASHBOARD_USER2_EMAIL=dev@example.com check_second_user"
+assert_fail "only the hash fails" bash -c "source lib/common.sh; source lib/secrets.sh; DEX_USER2_PASSWORD_HASH=h check_second_user"
+assert_fail "CHANGEME fails" bash -c "source lib/common.sh; source lib/secrets.sh; DASHBOARD_USER2_EMAIL=dev@example.com DEX_USER2_PASSWORD_HASH=CHANGEME check_second_user"
+assert_fail "same e-mail as the main login fails (case-insensitive)" bash -c "source lib/common.sh; source lib/secrets.sh; DASHBOARD_LOGIN_EMAIL=Me@example.com DASHBOARD_USER2_EMAIL=me@EXAMPLE.com DEX_USER2_PASSWORD_HASH=h check_second_user"
+out="$(bash -c "source lib/common.sh; source lib/secrets.sh; DASHBOARD_USER2_EMAIL=dev@example.com check_second_user" 2>&1)"
+assert_contains "$out" "DEX_USER2_PASSWORD_HASH" "error names the missing half"
 finish

@@ -59,5 +59,16 @@ assert_contains "$(cat "$tmp/r/helm-values.yaml")" "replicaCount: 1" "dex single
 assert_eq "0" "$(grep -c defaultApplicationCatalog "$tmp/r/kubermatic.yaml")" "CE: no application catalog setting (EE enables it, see test_mla.sh)"
 assert_contains "$(cat "$tmp/r/kubermatic.yaml")" "masterController:" "light resource requests for kubermatic components"
 
+
+# --- optional second dex user: hidden by default, rendered with DEX_USER2=true
+assert_eq "0" "$(grep -c 'username: user2' "$tmp/r/helm-values.yaml")" "no second dex user by default"
+DEX_USER2=true DASHBOARD_USER2_EMAIL=dev@example.com DEX_USER2_PASSWORD_HASH='$2a$10$abc' \
+  render_templates templates/2.31 "$tmp/r2"
+hv2="$(cat "$tmp/r2/helm-values.yaml")"
+assert_contains "$hv2" "- email: dev@example.com" "second dex user rendered"
+assert_contains "$hv2" "hash: '\$2a\$10\$abc'" "its hash rendered verbatim"
+assert_eq "2" "$(grep -c 'userID:' "$tmp/r2/helm-values.yaml")" "two static users"
+assert_eq "2" "$(grep -oE 'userID: [0-9a-f-]+' "$tmp/r2/helm-values.yaml" | sort -u | wc -l | tr -d ' ')" "distinct userIDs"
+
 rm -rf "$tmp"
 finish

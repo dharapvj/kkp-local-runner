@@ -26,6 +26,7 @@ Never commit `config.env`, `secrets/*` (except the `.example` files) or kubeconf
 cp config.env.example config.env                       # set VERSION (release tag such as v2.31.4, or a FULL 40-char commit sha)
 cp secrets/secrets.env.example secrets/secrets.env     # replace every CHANGEME (dex password hash, cookie keys, ...)
 ```
+Optional in `secrets/secrets.env`: a second, non-admin login, see [A second, non-admin dashboard login](#a-second-non-admin-dashboard-login).
 Optional in `config.env`: `DOMAIN`, `SEED_MLA`, `USERCLUSTER_MLA`, `USERCLUSTER=<name>`, `HOST_HTTP_PORT`/`HOST_HTTPS_PORT`
 (see [Optional features](#optional-features-all-default-off) and [reverse proxy](#when-8043-are-taken-a-reverse-proxy-in-front)).
 Either MLA switch needs the IAP keys in `secrets/secrets.env` filled in.
@@ -161,6 +162,19 @@ If a stack fails, nothing that depends on it runs. This shortens the install but
 CPU/memory peak: `PARALLEL_INSTALL=false` runs the cluster after the stacks instead.
 
 Not included: velero and metrics-server (no installer command deploys them).
+
+## A second, non-admin dashboard login
+KKP makes the first user who logs in an admin, and admins take different code paths than
+project members (for example, a cluster created by an admin in the dashboard is created with the
+API's own credentials, a member's with the member's). To see what a plain user sees, add a second
+dex login in `secrets/secrets.env` (both or neither; hash the password like the first one):
+```
+DASHBOARD_USER2_EMAIL='dev@example.com'
+DEX_USER2_PASSWORD_HASH='$2a$10$...'
+```
+Log in with `DASHBOARD_LOGIN_EMAIL` **first**, then with the second one; that user starts with no
+projects and can create one in the dashboard. The login is part of dex's helm values, so it is
+added or removed by `up` (with `RECREATE_CLUSTER=false` to keep the cluster).
 
 ## User clusters
 ```

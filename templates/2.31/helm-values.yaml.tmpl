@@ -64,6 +64,13 @@ dex:
         hash: '__SECRET_DEX_STATIC_PASSWORD_HASH__'
         username: admin
         userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+{{#IF DEX_USER2}}
+      # optional second login (DASHBOARD_USER2_EMAIL): a plain, non-admin dashboard user
+      - email: __SECRET_DASHBOARD_USER2_EMAIL__
+        hash: '__SECRET_DEX_USER2_PASSWORD_HASH__'
+        username: user2
+        userID: 65efaeea-7f0e-4ebf-8bcd-a6ff96639b58
+{{/IF}}
     staticClients:
       - id: kubermatic
         name: Kubermatic Dashboard

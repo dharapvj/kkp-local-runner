@@ -43,7 +43,8 @@ preflight_secrets() {
   local root="$1" file="$2"
   assert_gitignored "$root" secrets/secrets.env .rendered/x .cache/x config.env kkp-local-kubeconfig || return 1
   load_secrets "$file" || return 1
-  check_required_secrets
+  check_required_secrets || return 1
+  check_second_user
 }
 
 # preflight_host: the shared prerequisite checks (lib/prereqs.sh); a FAIL stops `up`,

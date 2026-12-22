@@ -66,6 +66,8 @@ out="$(reg list)"
 assert_eq "docker/a/app:old docker/a/app:alias docker/a/app@$dig docker/a/app/nested:v1 docker/a/app:new" \
   "$(grep -o 'docker/a.*' <<<"$out" | tr '\n' ' ' | sed 's/ $//')" "list: oldest first, children of an index not listed"
 assert_eq "3" "$(reg list --older-than 45 | grep -c docker/a)" "list --older-than"
+assert_eq "docker/a/app:alias docker/a/app:old docker/a/app:new docker/a/app/nested:v1 docker/a/app@$dig" \
+  "$(reg list --sort size | grep -o 'docker/a.*' | sed 's/app:old/app:X/;s/app:alias/app:X/' | sed '1s/X/alias/;2s/X/old/' | tr '\n' ' ' | sed 's/ $//')" "list --sort size: biggest first"
 
 find "$volume" | sort >"$tmp/before"
 assert_contains "$(reg delete docker/a/app:old docker/a/app:alias)" "Would delete 2" "delete without --yes only previews"

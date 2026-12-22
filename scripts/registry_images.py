@@ -394,7 +394,7 @@ dialog { max-width: 720px; border: 1px solid var(--line); border-radius: 8px; } 
   <div class="row"><button id="cancel">Cancel</button><button id="go2">Delete</button></div></dialog>
 <script>
 const $ = id => document.getElementById(id), token = location.hash.slice(1);
-let images = [], usage = {}, picked = new Set(), sort = {k: "last_used", dir: 1}, seq = 0, freed = null;
+let images = [], usage = {}, picked = new Set(), sort = {k: "size", dir: -1}, seq = 0, freed = null;
 const human = n => { for (const u of ["B", "KB", "MB", "GB"]) { if (n < 1000 || u === "GB") return n.toFixed(u === "B" || u === "KB" ? 0 : 1) + " " + u; n /= 1000; } };
 const say = (t, err) => { $("msg").textContent = t; $("msg").className = err ? "err" : ""; };
 async function api(path, refs) {
@@ -444,7 +444,7 @@ async function load(note = "") {
   try {
     const d = await api("/api/images"); images = d.images; usage = d.usage;
     const reg = $("reg").value, total = Object.values(usage).reduce((a, b) => a + b, 0);
-    $("reg").replaceChildren(new Option(`All registries (${human(total)})`, ""), ...Object.keys(usage).map(r => new Option(`${r} (${human(usage[r])})`, r)));
+    $("reg").replaceChildren(new Option(`All registries (${human(total)})`, ""), ...Object.keys(usage).sort((a, b) => usage[b] - usage[a]).map(r => new Option(`${r} (${human(usage[r])})`, r)));
     $("reg").value = reg in usage ? reg : "";
     const have = new Set(images.map(i => i.ref)); picked = new Set([...picked].filter(r => have.has(r)));
     say([note, ...d.errors].filter(Boolean).join("\n"), d.errors.length); changed();
@@ -453,7 +453,7 @@ async function load(note = "") {
 $("search").oninput = $("days").oninput = $("reg").onchange = draw;
 $("reload").onclick = () => load(); $("clear").onclick = () => { picked.clear(); changed(); };
 $("all").onclick = () => { const l = shown(), on = l.every(i => picked.has(i.ref)); l.forEach(i => on ? picked.delete(i.ref) : picked.add(i.ref)); changed(); };
-document.querySelectorAll("th button").forEach(b => b.onclick = () => { sort = {k: b.dataset.k, dir: sort.k === b.dataset.k ? -sort.dir : 1}; draw(); });
+document.querySelectorAll("th button").forEach(b => b.onclick = () => { sort = {k: b.dataset.k, dir: sort.k === b.dataset.k ? -sort.dir : b.dataset.k === "size" ? -1 : 1}; draw(); });
 $("del").onclick = () => {
   $("q").textContent = `Delete ${picked.size} image${picked.size > 1 ? "s" : ""} and free ${human(freed)}?`;
   $("cmd").textContent = "./kkp-local.sh registry delete --yes " + [...picked].join(" \\\n  "); $("dlg").showModal();
@@ -500,10 +500,11 @@ def cmd_ui(args):
 def cmd_list(args):
     images, usage, errors = scan([args.registry] if args.registry else REGISTRIES)
     cutoff = time.time() - args.older_than * 86400
-    images = sorted((i for i in images if i["last_used"] <= cutoff), key=lambda i: i["last_used"])
+    images = sorted((i for i in images if i["last_used"] <= cutoff),
+                    key=lambda i: -i["size"] if args.sort == "size" else i["last_used"])
     for i in images:
         print(f"{time.strftime('%Y-%m-%d', time.localtime(i['last_used']))}  {human(i['size']):>9}  {i['ref']}")
-    for registry, size in usage.items():
+    for registry, size in sorted(usage.items(), key=lambda u: -u[1]):
         print(f"# {registry}: {human(size)} on disk", file=sys.stderr)
     if errors:
         raise Error("; ".join(errors))
@@ -524,9 +525,10 @@ def main():
     p.add_argument("--listen", default="0.0.0.0", metavar="IP", help="127.0.0.1: this machine only (default: %(default)s)")
     p.add_argument("--port", type=int, default=8088)
     p.set_defaults(func=cmd_ui)
-    p = sub.add_parser("list", help="list images, least recently used first")
+    p = sub.add_parser("list", help="list images with their size and last use")
     p.add_argument("--registry", choices=list(REGISTRIES))
     p.add_argument("--older-than", type=float, default=0, metavar="DAYS")
+    p.add_argument("--sort", choices=["age", "size"], default="age", help="oldest or biggest first (default: age)")
     p.set_defaults(func=cmd_list)
     p = sub.add_parser("delete", help="delete images, named as `list` prints them")
     p.add_argument("--yes", action="store_true", help="really delete (default: only show what it would free)")

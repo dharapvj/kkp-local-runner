@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -317,10 +318,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def allowed(self):
-        # This runs as root: only the page opened with the printed URL may use it.
-        host = self.headers.get("Host", "").rsplit(":", 1)[0]
-        return host in ("127.0.0.1", "localhost") and hmac.compare_digest(
-            self.headers.get("X-Token", "").encode(), self.token.encode())
+        # This runs as root and listens on the network: only the page opened with the printed URL may use it.
+        return hmac.compare_digest(self.headers.get("X-Token", "").encode(), self.token.encode())
 
     def do_GET(self):
         if self.path == "/":
@@ -470,16 +469,26 @@ load();
 """
 
 
+def primary_ip():
+    """The host's primary IPv4 address (connecting a UDP socket sends nothing)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
 def cmd_ui(args):
     Handler.token = secrets.token_urlsafe(24)
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        server = ThreadingHTTPServer((args.listen, args.port), Handler)
     except OSError as e:
-        raise Error(f"cannot listen on port {args.port}: {e.strerror} (choose another with --port)") from None
+        raise Error(f"cannot listen on {args.listen}:{args.port}: {e.strerror} (see --listen and --port)") from None
     server.daemon_threads = True
-    port = server.server_address[1]
-    print(f"Open http://127.0.0.1:{port}/#{Handler.token}")
-    print(f"From another machine, first run: ssh -L {port}:127.0.0.1:{port} <this host>")
+    host = primary_ip() if args.listen == "0.0.0.0" else args.listen
+    print(f"Open http://{host}:{server.server_address[1]}/#{Handler.token}")
+    print("Anyone with this URL can delete cached images; it is plain HTTP and changes on every start.")
     print("Ctrl-C stops it.", flush=True)
     try:
         server.serve_forever()
@@ -512,6 +521,7 @@ def main():
     parser = argparse.ArgumentParser(prog="kkp-local.sh registry", description="Images cached in the registry mirrors.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("ui", help="web page to select and delete images")
+    p.add_argument("--listen", default="0.0.0.0", metavar="IP", help="127.0.0.1: this machine only (default: %(default)s)")
     p.add_argument("--port", type=int, default=8088)
     p.set_defaults(func=cmd_ui)
     p = sub.add_parser("list", help="list images, least recently used first")

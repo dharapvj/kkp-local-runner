@@ -141,11 +141,13 @@ remove them with `podman rm -f kind-registry-{docker,quay,registryk8s,ghcr}`.
 
 To clean up old cached images:
 ```
-./kkp-local.sh registry ui                         # web page (127.0.0.1:8088): filter, select, delete
+./kkp-local.sh registry ui                         # web page on port 8088: filter, select, delete
 ./kkp-local.sh registry list --older-than 30       # least recently used first
 ./kkp-local.sh registry delete quay/kubermatic/kubermatic-ee:v2.31.0          # shows what it would free
 ./kkp-local.sh registry delete --yes quay/kubermatic/kubermatic-ee:v2.31.0    # deletes
 ```
+`ui` prints a URL with a token (new on every start) that also works from other machines on the LAN (plain HTTP, so use it on a
+trusted network and stop it with Ctrl-C when done; `--listen 127.0.0.1` keeps it on this machine, `--port` changes the port).
 Names start with the mirror (`docker/`, `quay/`, `registryk8s/`, `ghcr/`). "Last used" is the last pull by tag
 through the mirror; for an image without a tag it is when it was cached. Images a node already has are not pulled
 again, so an image in use can look old. Deleting stops the affected mirror for a few seconds; layers shared with

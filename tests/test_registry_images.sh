@@ -102,7 +102,7 @@ url="$(sed -n 's/^Open \(.*\)#.*/\1/p' "$tmp/ui")"; token="$(sed -n 's/^Open .*#
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 assert_contains "$(curl -s "$url")" "<title>Cached images" "page is served"
 assert_eq "403" "$(code "${url}api/images")" "no token: refused"
-assert_eq "403" "$(code -H "X-Token: $token" -H "Host: evil.example:80" "${url}api/images")" "foreign Host header: refused"
+assert_eq "403" "$(code -H "X-Token: wrong" "${url}api/images")" "wrong token: refused"
 assert_eq "403" "$(code -d '{"refs":["docker/a/app:new"]}' "${url}api/delete")" "delete without token: refused"
 assert_eq "400" "$(code -H "X-Token: $token" -d '[]' "${url}api/delete")" "malformed request: refused"
 assert_contains "$(curl -s -H "X-Token: $token" "${url}api/images")" '"ref": "docker/a/app:new"' "images are listed"
@@ -110,4 +110,11 @@ want="$(curl -s -H "X-Token: $token" -d '{"refs":["docker/a/app:new"]}' "${url}a
 assert_contains "$want" '"freed": 2' "preview counts only unshared data"
 assert_eq "$want" "$(curl -s -H "X-Token: $token" -d '{"refs":["docker/a/app:new"]}' "${url}api/delete")" "delete frees what the preview said"
 assert_eq "0" "$(reg list | grep -c 'app:new')" "and the image is gone"
+port="${url##*:}"; port="${port%/}"
+assert_eq "200" "$(code "http://127.0.0.2:$port/")" "listens on all addresses by default"
+kill "$ui_pid"; wait "$ui_pid" 2>/dev/null
+python3 "$root/scripts/registry_images.py" ui --listen 127.0.0.1 --port 0 >"$tmp/ui" 2>&1 & ui_pid=$!
+for _ in $(seq 50); do grep -q Open "$tmp/ui" && break; sleep 0.1; done
+port="$(sed -n 's|^Open http://127.0.0.1:\([0-9]*\)/.*|\1|p' "$tmp/ui")"
+assert_eq "200 000" "$(code "http://127.0.0.1:$port/") $(code "http://127.0.0.2:$port/")" "--listen 127.0.0.1 is local only"
 finish

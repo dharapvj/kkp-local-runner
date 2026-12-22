@@ -44,6 +44,7 @@ Usage: $0 {up|down|status}
        $0 usercluster versions
        $0 usercluster create|join|delete|kubeconfig <name>
        $0 usercluster tunnels <name> start|stop|status
+       $0 registry ui|list|delete [--help]
        $0 prereqs check|install [--yes]
        $0 build [--fork <git-url>] [--ref <git-ref>]
        $0 remote <host> <command...> | attach | fetch | kubectl <args...>
@@ -89,6 +90,9 @@ case "${1:-}" in
       install) { [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --yes ]; }; } || usage ;;
       *) usage ;;
     esac
+    ;;
+  registry)
+    case "${2:-}" in ui | list | delete) ;; *) usage ;; esac
     ;;
   remote)
     [ $# -ge 3 ] || usage
@@ -355,6 +359,9 @@ cmd_usercluster_delete() {
   usercluster_delete "$KUBECONFIG_FILE" "$1"
 }
 
+# web page / list / delete for the images cached in the registry mirrors
+cmd_registry() { python3 "${ROOT}/scripts/registry_images.py" "$@"; }
+
 cmd_prereqs_check() { prereqs_check; }
 cmd_prereqs_install() { prereqs_install "$@"; }
 
@@ -362,6 +369,8 @@ if [ "$1" = remote ]; then
   remote_run "${@:2}"
 elif [ "$1" = usercluster ] || [ "$1" = prereqs ]; then
   "cmd_${1}_$2" "${@:3}"
+elif [ "$1" = registry ]; then
+  cmd_registry "${@:2}"
 else
   "cmd_$1"
 fi
